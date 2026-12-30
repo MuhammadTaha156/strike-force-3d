@@ -37,6 +37,6 @@ Open `racing/index.html` through a web server or GitHub Pages (same as above).
 Extra asset credits:
 - Car: `ferrari.glb` + `ferrari_ao.png` from the three.js examples
   (Ferrari 458 Italia model by vicent091036, CC BY 4.0, via Sketchfab).
-- Street lamp, concrete barrier, tyre: Poly Haven models (CC0).
+- Street lamp: Poly Haven model street_lamp_01 (CC0).
 - Grass texture: ambientCG Grass004 (CC0). HDR skies: Poly Haven (CC0).
 - Sky shader, Draco decoder: three.js (MIT).
