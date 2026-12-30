@@ -23,3 +23,20 @@ ULTRA adds ambient occlusion and 4K shadows and needs a decent GPU.
 - HDR environment `pedestrian_overpass_1k.hdr` (Poly Haven, CC0) and `Soldier.glb`
   (Mixamo character) from the [three.js examples](https://github.com/mrdoob/three.js/tree/r160/examples).
 - three.js library (MIT) in `vendor/`.
+
+---
+
+# Velocity Rush 3D (racing game) — `racing/`
+
+3D car racing with 5 levels (day, sunrise, city, desert sunset, night), AI rivals,
+nitro, drifting, lap times and level unlocking (finish top 3 to unlock the next level).
+Works on PC (keyboard) and mobile (on-screen touch buttons, landscape mode).
+
+Open `racing/index.html` through a web server or GitHub Pages (same as above).
+
+Extra asset credits:
+- Car: `ferrari.glb` + `ferrari_ao.png` from the three.js examples
+  (Ferrari 458 Italia model by vicent091036, CC BY 4.0, via Sketchfab).
+- Street lamp, concrete barrier, tyre: Poly Haven models (CC0).
+- Grass texture: ambientCG Grass004 (CC0). HDR skies: Poly Haven (CC0).
+- Sky shader, Draco decoder: three.js (MIT).
