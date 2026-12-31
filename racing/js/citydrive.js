@@ -39,6 +39,16 @@ export class CityDriver {
     const a = p[k], b = p[k + 1], l = this.cum[k + 1] - this.cum[k] || 1, t = (s - this.cum[k]) / l;
     return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
   }
+  // hopelessly stuck (out of the player's view): put the car back on the nearest street lane
+  unstick() {
+    const c = this.car, i = clamp(Math.round((c.pos.x - L(0)) / (L(1) - L(0))), 0, GRID - 1), j = clamp(Math.round((c.pos.y - L(0)) / (L(1) - L(0))), 0, GRID - 1);
+    const dx = c.pos.x - L(i), dz = c.pos.y - L(j);
+    let x, z, dirX = 0, dirZ = 0;
+    if (Math.abs(dx) < Math.abs(dz)) { dirZ = c.fwdZ >= 0 ? 1 : -1; x = L(i) - dirZ * 3.5; z = clamp(c.pos.y, L(0), L(GRID - 1)); }
+    else { dirX = c.fwdX >= 0 ? 1 : -1; z = L(j) + dirX * 3.5; x = clamp(c.pos.x, L(0), L(GRID - 1)); }
+    c.pos.set(x, z); c.heading = headingOf(dirX, dirZ); c.vel.set(0, 0); c.omega = 0; c.steer = 0; c.savePrev();
+    this.repathT = 0; this.seg = 0; if (this.mode !== 'route' || !this.fixedPath) this.path = [];
+  }
   steerTo(tx, tz) {
     const c = this.car, dx = tx - c.pos.x, dz = tz - c.pos.y, fx = c.fwdX, fz = c.fwdZ;
     const Ld = Math.max(3, Math.hypot(dx, dz)), alpha = Math.atan2(fz * dx - fx * dz, fx * dx + fz * dz);
@@ -67,7 +77,15 @@ export class CityDriver {
     inp.nitro = false; inp.drift = false;
     // stuck against a wall or a car: back up for a moment
     if (this.revT > 0) { this.revT -= dt; inp.throttle = 0; inp.brake = 1; inp.steer = -this.revSteer; return; }
-    if (inp.throttle > 0.4 && v < 1.0 && !this.holding) { this.stuckT += dt; if (this.stuckT > 1.3) { this.stuckT = 0; this.revT = 1.2; this.revSteer = inp.steer || 1; } } else this.stuckT = 0;
+    this.stuckClock = (this.stuckClock || 0) + dt;
+    if (this.stuckClock > 10) { this.stuckClock = 0; this.stuckN = 0; }
+    if (inp.throttle > 0.4 && v < 1.0 && !this.holding) {
+      this.stuckT += dt;
+      if (this.stuckT > 1.3) {
+        this.stuckT = 0; this.revT = 1.2; this.revSteer = inp.steer || 1; this.stuckN = (this.stuckN || 0) + 1;
+        if (this.stuckN >= 3 && this.canTeleport && this.canTeleport()) { this.stuckN = 0; this.revT = 0; this.unstick(); return; }
+      }
+    } else this.stuckT = 0;
     this.repathT -= dt;
     let tx, tz, vT;
     const T = this.target;
@@ -279,6 +297,7 @@ export class Police {
       c.police = true; c.power = 1.02;
       c.pos.set(x + dx * 12 - dz * 3, z + dz * 12 + dx * 3); c.heading = headingOf(dx, dz); c.savePrev();
       c.ai = new CityDriver(c, this.city, { mode: 'chase', target: player, vmax: 36, skill: 0.75, rng: this.rng });
+      c.ai.canTeleport = () => Math.hypot(c.pos.x - player.pos.x, c.pos.y - player.pos.y) > 45;
       if (!chase) this.toPatrol(c);
       this.units.push(c);
       return c;

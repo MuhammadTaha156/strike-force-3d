@@ -206,6 +206,7 @@ export class CityMode {
       if (a.kinematic) [a, b] = [b, a];
       const dx = a.pos.x - b.pos.x, dz = a.pos.y - b.pos.y; if (dx * dx + dz * dz > 25) continue;
       const vx = a.vel.x, vz = a.vel.y, imp = collideCars(a, b);
+      if (imp > 0 && b.kinematic && b.traffic && (b.pushT = (b.pushT || 0) + h) > 0.5) { b.kinematic = false; b.wrecked = true; }
       if (imp > 0.5) this.onCarHit(a, b, imp, a.vel.x - vx, a.vel.y - vz);
     }
     if (p.contact > 4) this.damage((p.contact - 4) * 0.6, p.contact);
@@ -287,6 +288,7 @@ export class CityMode {
     this.freeze(2.8, () => { this.health = 100; this.placePlayer(LOC.GARAGE); });
   }
   freeze(t, then) { this.frozen = t; this.respawn = then; }
+  farFromPlayer(c) { const p = this.p, d = Math.hypot(c.pos.x - p.pos.x, c.pos.y - p.pos.y); return d > 45 || (d > 20 && !this.world.sight(p.pos.x, p.pos.y, c.pos.x, c.pos.y)); }
 
   // ================================================================ story / jobs
   beginStory(i) {
@@ -489,7 +491,7 @@ export class CityMode {
     const nb = this.world.neighbors(best.id)[0], [bx, bz] = this.world.nodePos(nb), dx = Math.sign(bx - best.x), dz = Math.sign(bz - best.z);
     const c = new Car({ name: st.car.name, color: st.car.color, power: 0.9 });
     c.pos.set(best.x + dx * 15 - dz * 3, best.z + dz * 15 + dx * 3); c.heading = headingOf(dx, dz); c.savePrev();
-    c.ai = new CityDriver(c, this.world, { mode: 'flee', target: p, vmax: 30, skill: 0.7, rng: this.rng });
+    c.ai = new CityDriver(c, this.world, { mode: 'flee', target: p, vmax: 28, skill: 0.7, rng: this.rng }); c.ai.canTeleport = () => this.farFromPlayer(c);
     c.hp = 100; c.isTarget = true;
     this.extra.push(c); this.target = c;
     this.setObj({ kind: 'chase', text: st.text, time: st.time, farT: 0 });
@@ -499,7 +501,10 @@ export class CityMode {
     const d = Math.hypot(c.pos.x - p.pos.x, c.pos.y - p.pos.y);
     if (c.hp <= 0 && !c.stopped) { c.stopped = true; c.ai = null; this.say('DIAZ', 'Target stopped! Good work.'); o.endT = 2.2; this.ctx.audio.jingle?.(true); }
     if (c.stopped) { o.endT -= dt; if (o.endT <= 0) { this.nextStep(); return true; } }
-    else { o.farT = d > 260 ? o.farT + dt : 0; if (o.farT > 12) { this.fail(`${c.name} got away!`); return true; } }
+    else {
+      if (c.ai) c.ai.vmax = d > 160 ? 17 : d > 90 ? 24 : 30;         // he only races when you are close
+      o.farT = d > 330 ? o.farT + dt : 0; if (o.farT > 20) { this.fail(`${c.name} got away!`); return true; }
+    }
     return false;
   }
   startRace(st) {
@@ -513,7 +518,7 @@ export class CityMode {
     const rivals = st.rivals.map((r, k) => {
       const c = new Car({ name: r.name, color: r.color, power: 0.88 + r.skill * 0.12 }), s = slot(k + 1);
       c.pos.set(s.x, s.z); c.heading = s.h; c.savePrev();
-      c.ai = new CityDriver(c, this.world, { mode: 'route', vmax: 28 + r.skill * 16, skill: r.skill, side: 0, rng: this.rng, racer: true }); c.ai.cornerK = 0.72 + 0.25 * r.skill; c.ai.brakeA = 5 + 2.5 * r.skill; c.ai.setPath(pts);
+      c.ai = new CityDriver(c, this.world, { mode: 'route', vmax: 28 + r.skill * 16, skill: r.skill, side: 0, rng: this.rng, racer: true }); c.ai.cornerK = 0.72 + 0.25 * r.skill; c.ai.brakeA = 5 + 2.5 * r.skill; c.ai.setPath(pts); c.ai.fixedPath = true; c.ai.canTeleport = () => this.farFromPlayer(c);
       c.rival = true; return c;
     });
     this.extra.push(...rivals);
@@ -745,7 +750,7 @@ export class CityMode {
   // ================================================================ test autopilot (drives to the objective)
   autoDrive(dt, all) {
     const p = this.p, o = this.obj, tgt = this.objTarget();
-    if (!this.ad) { this.ad = new CityDriver(p, this.world, { vmax: 30, skill: 0.85, rng: this.rng, racer: true }); this.ad.brakeA = 8.5; }
+    if (!this.ad) { this.ad = new CityDriver(p, this.world, { vmax: 30, skill: 0.85, rng: this.rng, racer: true }); this.ad.brakeA = 8.5; this.ad.cornerK = 0.9; }
     const ad = this.ad;
     if (!o || o.kind === 'refuel' || (o.kind === 'pickup' && o.boarding)) { hold(p); return; }
     if (o.kind === 'escape') {   // drive to the street crossing that is farthest from every police car
