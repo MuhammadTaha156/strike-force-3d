@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0d10">
+<title>Velocity Rush 3D</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "../vendor/three.module.js", "three/addons/": "../vendor/jsm/" } }
+</script>
+</head>
+<body>
+
+<!-- ======================= HUD ======================= -->
+<div id="hud" class="hidden">
+  <div id="posBox"><div id="pos">1<small>/6</small></div><div id="lap">LAP 1/3</div><div id="modeTxt"></div></div>
+  <div id="board"></div>
+  <div id="timeBox"><div id="time">0:00.00</div><div id="best">BEST --</div><div id="netTxt"></div><div id="fpsTxt"></div><div id="voiceInd" class="voiceInd hidden"></div></div>
+  <canvas id="minimap" width="300" height="300"></canvas>
+  <div id="speedo">
+    <canvas id="gauge" width="400" height="280"></canvas>
+    <div id="gear">N</div><div id="speedTxt">0</div><div id="speedUnit">KM/H</div>
+    <div id="nitroBar"><div id="nitroFill"></div></div><div id="nitroLbl">NITRO</div>
+  </div>
+  <div id="lights" class="hidden"><div></div><div></div><div></div><div></div><div></div></div>
+  <div id="center"></div>
+  <div id="notice"></div>
+</div>
+
+<div id="touch" class="hidden">
+  <div class="tb steer" id="tLeft" data-k="left"><i class="tri l"></i></div>
+  <div class="tb steer" id="tRight" data-k="right"><i class="tri r"></i></div>
+  <div class="tb pedal" id="tGas" data-k="gas">GAS</div>
+  <div class="tb pedal" id="tBrake" data-k="brake">BRAKE</div>
+  <div class="tb" id="tNitro" data-k="nitro">NITRO</div>
+  <div class="tb" id="tDrift" data-k="drift">DRIFT</div>
+  <div class="tb small" id="tPause" data-a="pause">II</div>
+  <div class="tb small" id="tCam" data-a="cam">CAM</div>
+  <div class="tb small" id="tReset" data-a="reset">RESET</div>
+  <div class="tb small" id="tMic" data-a="mic">MIC</div>
+</div>
+
+<!-- ======================= MENUS ======================= -->
+<div id="menu" class="overlay hidden">
+  <div class="title">VELOCITY RUSH</div>
+  <div class="sub">3D RACING · STORY MISSIONS · FREE ROAM CITY · ONLINE 2 PLAYER</div>
+  <div class="coins"><span class="coin"></span><b class="coinTxt">0</b></div>
+  <div class="mainBtns">
+    <div class="btn big" data-go="career">CAREER RACES</div>
+    <div class="btn big story" data-go="story">STORY MISSIONS</div>
+    <div class="btn big roam" data-go="roam">FREE ROAM CITY</div>
+    <div class="btn big blue" data-go="online">2 PLAYER ONLINE</div>
+    <div class="btn big ghost" data-go="garage">GARAGE</div>
+    <div class="btn big ghost" data-go="settings">SETTINGS</div>
+  </div>
+  <div class="help" id="helpTxt"></div>
+</div>
+
+<div id="career" class="overlay hidden">
+  <div class="bar"><div class="btn ghost sm" data-go="menu">&larr; BACK</div><div class="h">CAREER</div><div class="coins"><span class="coin"></span><b class="coinTxt">0</b></div></div>
+  <div id="levels" class="grid"></div>
+</div>
+
+<div id="story" class="overlay hidden">
+  <div class="bar"><div class="btn ghost sm" data-go="menu">&larr; BACK</div><div class="h">STORY: PORT VELOCITY</div><div class="coins"><span class="coin"></span><b class="coinTxt">0</b></div></div>
+  <div id="missions" class="grid"></div>
+  <div class="note">Missions take place in the open city. Follow the purple GPS line on the map and the yellow arrow above your car.</div>
+</div>
+
+<div id="roam" class="overlay hidden">
+  <div class="bar"><div class="btn ghost sm" data-go="menu">&larr; BACK</div><div class="h">FREE ROAM CITY</div><div class="coins"><span class="coin"></span><b class="coinTxt">0</b></div></div>
+  <div id="roamTimes" class="grid">
+    <div class="card" data-t="day" style="background:linear-gradient(135deg,#3a6ea8,#9fd0f0)"><h3>DAY</h3><p>Sunny city with busy streets.</p></div>
+    <div class="card" data-t="sunset" style="background:linear-gradient(135deg,#d9814a,#f3c86b)"><h3>SUNSET</h3><p>Golden light over the harbor.</p></div>
+    <div class="card" data-t="night" style="background:linear-gradient(135deg,#0b1030,#3b3f8a)"><h3>NIGHT</h3><p>Neon windows and street lights.</p></div>
+  </div>
+  <div class="note">Drive into the markers: TAXI and DELIVERY jobs earn coins, the PARKING challenge tests your skill, the gas station sells FUEL and Max's garage does REPAIRS.<br>
+    Crashing into cars or running red lights near the police raises your wanted level. Get out of their sight to escape, or you get BUSTED.</div>
+</div>
+
+<div id="garage" class="overlay clear hidden">
+  <div class="bar"><div class="btn ghost sm" data-go="menu">&larr; BACK</div><div class="h">GARAGE</div><div class="coins"><span class="coin"></span><b class="coinTxt">0</b></div></div>
+  <div class="panel side">
+    <div class="lbl">PAINT</div><div id="paints" class="swatches"></div>
+    <div class="lbl">RIMS</div><div id="rims" class="swatches"></div>
+    <div class="lbl">UPGRADES</div><div id="upgrades"></div>
+    <div class="note">Upgrades apply to career races. Online races use equal cars.</div>
+  </div>
+</div>
+
+<div id="settings" class="overlay hidden">
+  <div class="bar"><div class="btn ghost sm" data-go="menu">&larr; BACK</div><div class="h">SETTINGS</div><div></div></div>
+  <div class="panel">
+    <div class="setRow"><span>GRAPHICS</span><span class="opts" data-set="quality" data-vals="auto,low,medium,high" data-labels="AUTO,LOW,MEDIUM,HIGH"></span></div>
+    <div class="setRow"><span>STEERING (PHONE)</span><span class="opts" data-set="steer" data-vals="buttons,tilt" data-labels="BUTTONS,TILT"></span></div>
+    <div class="setRow"><span>AUTO ACCELERATE</span><span class="opts" data-set="autoGas" data-vals="false,true" data-labels="OFF,ON"></span></div>
+    <div class="setRow"><span>DRIVING ASSISTS</span><span class="opts" data-set="assist" data-vals="true,false" data-labels="ON,OFF"></span></div>
+    <div class="setRow"><span>CAMERA</span><span class="opts" data-set="cam" data-vals="0,1,2" data-labels="CHASE,FAR,HOOD"></span></div>
+    <div class="setRow"><span>SOUND</span><span class="opts" data-set="sound" data-vals="true,false" data-labels="ON,OFF"></span></div>
+    <div class="setRow"><span>SHOW FPS</span><span class="opts" data-set="fps" data-vals="false,true" data-labels="OFF,ON"></span></div>
+    <div class="note" id="gpuTxt"></div>
+  </div>
+</div>
+
+<div id="online" class="overlay hidden">
+  <div class="bar"><div class="btn ghost sm" data-go="menu">&larr; BACK</div><div class="h">2 PLAYER ONLINE</div><div></div></div>
+  <div class="panel narrow">
+    <div class="lbl">YOUR NAME</div>
+    <input id="nameIn" maxlength="14" placeholder="Your name" autocomplete="off">
+    <div class="btn wide" id="bCreate">CREATE ROOM</div>
+    <div class="or">— OR JOIN YOUR FRIEND —</div>
+    <input id="codeIn" maxlength="6" placeholder="INVITE CODE" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <div class="btn wide blue" id="bJoin">JOIN</div>
+    <div id="onlineMsg" class="msg"></div>
+    <div class="note">Both players need an internet connection. Create a room and send the code to your friend (WhatsApp etc.). Your friend types the code and taps JOIN.</div>
+  </div>
+</div>
+
+<div id="lobby" class="overlay hidden">
+  <div class="bar"><div class="btn ghost sm" id="bLeave">LEAVE</div><div class="h">ROOM</div><div id="linkTxt" class="linkTxt"></div></div>
+  <div class="panel lobbyPanel">
+    <div class="lbl">INVITE CODE</div>
+    <div class="codeRow"><div id="codeBig">------</div><div class="btn sm" id="bCopy">COPY</div><div class="btn sm blue" id="bShare">SHARE</div></div>
+    <div class="voiceRow"><div class="btn sm ghost" id="bMic">VOICE: OFF</div><span id="voiceLobby" class="voiceInd hidden"></span>
+      <span class="voiceHelp">Talk to your friend during the race (key V or the MIC button). Earphones sound best.</span></div>
+    <div id="players"></div>
+    <div id="hostOpts">
+      <div class="lbl">TRACK</div><div id="lobbyTracks" class="chips"></div>
+      <div class="setRow"><span>AI RIVALS</span><span class="opts" id="optAi" data-vals="0,3,5" data-labels="0,3,5"></span></div>
+      <div class="setRow"><span>LAPS</span><span class="opts" id="optLaps" data-vals="1,2,3,5" data-labels="1,2,3,5"></span></div>
+      <div class="btn wide" id="bStart">START RACE</div>
+    </div>
+    <div id="guestInfo" class="msg"></div>
+  </div>
+</div>
+
+<div id="pauseMenu" class="overlay hidden center">
+  <div class="title">PAUSED</div>
+  <div class="mainBtns row">
+    <div class="btn" id="bResume">RESUME</div>
+    <div class="btn ghost" id="bRestart">RESTART</div>
+    <div class="btn ghost" id="bQuit">MENU</div>
+  </div>
+</div>
+
+<div id="results" class="overlay hidden">
+  <div class="sub" id="resLevel" style="margin:0"></div>
+  <div class="bigPos" id="resPos">1ST</div>
+  <div class="resStars" id="resStars"></div>
+  <div id="resMsg" class="msg"></div>
+  <div id="resCoins" class="coins"></div>
+  <table id="resTable"></table>
+  <div class="mainBtns row" id="resBtns">
+    <div class="btn" id="bNext">NEXT LEVEL</div>
+    <div class="btn ghost" id="bRetry">RETRY</div>
+    <div class="btn ghost" id="bMenu">MENU</div>
+  </div>
+</div>
+
+<!-- ======================= CITY ======================= -->
+<div id="cityHud" class="hidden">
+  <div id="cTop"><div id="cObj"></div><div id="cTimer"></div></div>
+  <div id="cLeft"><div class="coins"><span class="coin"></span><b class="coinTxt">0</b></div><div id="cWanted"></div><div id="cMeters"></div></div>
+  <div id="cSub" class="hidden"></div>
+  <div id="cPrompt" class="hidden"></div>
+  <div id="cBanner"><div id="cbTitle"></div><div id="cbSub"></div></div>
+  <div id="cCount"></div>
+</div>
+<div id="cDialog" class="hidden">
+  <div id="cdFace">M</div>
+  <div class="body"><div id="cdWho"></div><div id="cdText"></div><div id="cdNext"></div></div>
+  <div id="cSkip" class="btn sm ghost">SKIP</div>
+</div>
+<div id="cityRes" class="overlay hidden center">
+  <div class="sub" id="crKind"></div>
+  <div class="title" id="crTitle">MISSION PASSED</div>
+  <div id="crMsg" class="msg"></div>
+  <div id="crCoins" class="coins"></div>
+  <div class="mainBtns row">
+    <div class="btn" id="crNext">NEXT MISSION</div>
+    <div class="btn" id="crRetry">RETRY</div>
+    <div class="btn ghost" id="crRoam">FREE ROAM</div>
+    <div class="btn ghost" id="crMenu">MENU</div>
+  </div>
+</div>
+
+<div id="loading">
+  <div class="title">VELOCITY RUSH</div>
+  <div id="loadBar"><div id="loadFill"></div></div>
+  <div id="loadTxt">LOADING...</div>
+</div>
+
+<div id="toast"></div>
+<div id="rotate"><div class="ph">&#128241;</div><div style="font-size:20px;font-weight:800">ROTATE YOUR PHONE</div><div style="opacity:.7">Play in landscape mode</div></div>
+
+<script>
+  // opened straight from the disk (file://) the browser blocks the game modules
+  if (location.protocol === 'file:') document.getElementById('loadTxt').textContent = 'OPEN THE GAME VIA GITHUB PAGES OR A WEB SERVER (NOT AS A FILE).';
+  setTimeout(function () {
+    if (!window.__ready && location.protocol !== 'file:') document.getElementById('loadTxt').textContent = 'SLOW INTERNET... STILL LOADING (REFRESH IF IT STAYS STUCK)';
+  }, 45000);
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
