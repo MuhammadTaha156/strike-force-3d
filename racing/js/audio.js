@@ -17,7 +17,10 @@ export class Audio {
     this.screech = this.loop('bandpass', 1800, 6); this.wind = this.loop('lowpass', 700, 0.7);
     this.rumble = this.loop('lowpass', 140, 1); this.scrape = this.loop('bandpass', 2600, 3); this.rainL = this.loop('bandpass', 2600, 0.4);
   }
-  setEnabled(on) { this.enabled = on; if (this.master) this.master.gain.setTargetAtTime(on ? this.volume : 0, this.ctx.currentTime, 0.05); }
+  setEnabled(on) { this.enabled = on; this.applyGain(); }
+  // quieter game sound while the friend is talking
+  duck(on) { this.ducked = !!on; this.applyGain(); }
+  applyGain() { if (this.master) this.master.gain.setTargetAtTime(this.enabled ? this.volume * (this.ducked ? 0.4 : 1) : 0, this.ctx.currentTime, 0.08); }
   curve(k) { const n = 1024, a = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; a[i] = Math.tanh(k * x) / Math.tanh(k); } return a; }
   loop(type, freq, q) {
     const c = this.ctx, s = c.createBufferSource(); s.buffer = this.noise; s.loop = true;
@@ -68,11 +71,35 @@ export class Audio {
   click() { this.tone(900, 0.05, 0.12, 'square', 700); }
   impact(k) { if (!this.ctx) return; this.burst(0.35, 0.25 + k * 0.6, 260 + k * 500); this.tone(90, 0.25, 0.3 * k, 'sine', 40); }
   thunder() { this.burst(3.2, 0.9, 160, 'lowpass', 0.7, 0.4 + Math.random() * 1.5); }
+  // city: police siren (wailing tone, level 0..1), car horn, mission jingles
+  siren(level) {
+    if (!this.ctx) return;
+    if (!this.sir) {
+      if (level <= 0) return;
+      const c = this.ctx, o = c.createOscillator(), lfo = c.createOscillator(), lg = c.createGain(), f = c.createBiquadFilter(), g = c.createGain();
+      o.type = 'sawtooth'; o.frequency.value = 950; lfo.frequency.value = 0.33; lg.gain.value = 380; lfo.connect(lg); lg.connect(o.frequency);
+      f.type = 'bandpass'; f.frequency.value = 1150; f.Q.value = 0.9; g.gain.value = 0;
+      o.connect(f); f.connect(g); g.connect(this.master); o.start(); lfo.start();
+      this.sir = { g };
+    }
+    this.sir.g.gain.setTargetAtTime(Math.max(0, level) * 0.06, this.ctx.currentTime, 0.15);
+  }
+  horn(vol = 1) {
+    if (!this.ctx || vol < 0.05) return;
+    const c = this.ctx, t = c.currentTime;
+    for (const f of [415, 523]) {
+      const o = c.createOscillator(), g = c.createGain(); o.type = 'square'; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.045 * vol, t + 0.02); g.gain.setValueAtTime(0.045 * vol, t + 0.34); g.gain.linearRampToValueAtTime(0, t + 0.4);
+      o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.45);
+    }
+  }
+  jingle(win) { (win ? [523, 659, 784, 1047] : [392, 330, 262]).forEach((f, i) => setTimeout(() => this.tone(f, 0.3, 0.16, 'triangle'), i * 130)); }
   silence() {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     for (const e of [this.eng, this.eng2]) { e.out.gain.setTargetAtTime(0, t, 0.08); e.ng.gain.setTargetAtTime(0, t, 0.08); }
     for (const l of [this.screech, this.wind, this.rumble, this.scrape, this.rainL]) l.g.gain.setTargetAtTime(0, t, 0.08);
+    if (this.sir) this.sir.g.gain.setTargetAtTime(0, t, 0.08);
   }
   // s: { car, rival, rivalDist, rivalPan, rain, active }
   update(dt, s) {

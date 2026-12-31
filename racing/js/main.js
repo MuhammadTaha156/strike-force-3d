@@ -18,6 +18,9 @@ import { Audio } from './audio.js';
 import { Input } from './input.js';
 import { HUD } from './hud.js';
 import { Room, cleanName, normCode } from './net.js';
+import { Voice } from './voice.js';
+import { CityMode } from './citymode.js';
+import { STORY } from './story.js';
 
 // =====================================================================
 // SAVE DATA
@@ -105,7 +108,7 @@ function dynamicResolution(dt) {
   if (dyn.t < 1) return;
   dyn.fps = dyn.frames / dyn.t; dyn.t = 0; dyn.frames = 0;
   if (save.set.fps) $('fpsTxt').textContent = `${Math.round(dyn.fps)} FPS · ${Math.round(scale * 100)}%`;
-  if (!['race', 'countdown'].includes(G.state)) return;
+  if (!['race', 'countdown', 'city'].includes(G.state)) return;
   const max = Math.min(Q.maxScale, devicePixelRatio || 1);
   if (dyn.fps < 47 && scale > Q.minScale) { setScale(Math.max(Q.minScale, scale * 0.86)); dyn.good = 0; }
   else if (dyn.fps > 57 && scale < max) { if (++dyn.good >= 4) { setScale(Math.min(max, scale * 1.08)); dyn.good = 0; } }
@@ -135,7 +138,7 @@ async function ensureFleet() {
   if (fleet && fleet.physical === Q.physicalPaint && fleet.low === (qName === 'low')) return;
   if (fleet) scene.remove(fleet.group);
   const [hi, lo, far, ao] = carModels;
-  fleet = new CarFleet({ hi, lo, far, ao, max: 9, physical: Q.physicalPaint, hiDist: qName === 'low' ? 14 : qName === 'medium' ? 26 : 40, loDist: qName === 'low' ? 32 : 55 });
+  fleet = new CarFleet({ hi, lo, far, ao, max: 24, physical: Q.physicalPaint, hiDist: qName === 'low' ? 14 : qName === 'medium' ? 26 : 40, loDist: qName === 'low' ? 32 : 55 });
   fleet.physical = Q.physicalPaint; fleet.low = qName === 'low';
   scene.add(fleet.group);
 }
@@ -178,23 +181,7 @@ async function loadLevel(idx, opts = {}) {
   const grip = L.env.grip || 1;
   G.profile = speedProfile(track, carPerf(grip, 1));
   G.world = await buildWorld({ level: L, track, Q }); scene.add(G.world.group);
-  const env = L.env, night = !!env.night;
-  // lighting & atmosphere
-  const el = THREE.MathUtils.degToRad(env.sun.elev), az = THREE.MathUtils.degToRad(env.sun.az);
-  sunDir.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
-  sun.color.set(env.sun.color); sun.intensity = env.sun.int; hemi.intensity = night ? 0.12 : env.sky.storm ? 0.45 : 0.25;
-  scene.fog = new THREE.FogExp2(env.fog.color, env.fog.density);
-  renderer.toneMappingExposure = env.exposure;
-  scene.environment = await loadEnv(renderer, env.hdr);
-  if (G.sky) G.sky.dispose();
-  G.sky = bakeSky(renderer, { ...env, seed: L.track.seed }, sunDir, Q.skyRes); scene.background = G.sky.texture;
-  if (bloom) { bloom.strength = night ? 0.75 : env.sky.storm ? 0.25 : 0.32; bloom.threshold = night ? 0.6 : 0.92; }
-  fleet.setNight(night);
-  for (const m of Object.values(fleet.mats)) if (m.envMapIntensity !== undefined) m.envMapIntensity = env.envInt || 1;
-  headlight.intensity = night ? 1100 : 0;
-  scene.remove(flare); if (!night && !env.sky.storm && Q.flare) scene.add(flare);
-  fx.setWeather(env.weather || null);
-  G.lightning = env.sky.storm ? 4 : 0;
+  await applyEnv(L.env, L.track.seed);
   // cars
   setupCars(L, track, opts);
   hud.setTrack(track);
@@ -207,6 +194,82 @@ async function loadLevel(idx, opts = {}) {
   try { await renderer.compileAsync?.(scene, camera); } catch (e) { /* optional */ }
   G.busy = false;
   $('loading').classList.add('hidden');
+}
+
+// lighting & atmosphere of a race level or of the city
+async function applyEnv(env, seed) {
+  const night = !!env.night;
+  const el = THREE.MathUtils.degToRad(env.sun.elev), az = THREE.MathUtils.degToRad(env.sun.az);
+  sunDir.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
+  sun.color.set(env.sun.color); sun.intensity = env.sun.int; hemi.intensity = night ? 0.22 : env.sky.storm ? 0.45 : 0.25;
+  scene.fog = new THREE.FogExp2(env.fog.color, env.fog.density);
+  renderer.toneMappingExposure = env.exposure;
+  scene.environment = await loadEnv(renderer, env.hdr);
+  if (G.sky) G.sky.dispose();
+  G.sky = bakeSky(renderer, { ...env, seed }, sunDir, Q.skyRes); scene.background = G.sky.texture;
+  if (bloom) { bloom.strength = night ? 0.75 : env.sky.storm ? 0.25 : 0.32; bloom.threshold = night ? 0.6 : 0.92; }
+  fleet.setNight(night);
+  for (const m of Object.values(fleet.mats)) if (m.envMapIntensity !== undefined) m.envMapIntensity = env.envInt || 1;
+  headlight.intensity = night ? 1100 : 0;
+  scene.remove(flare); if (!night && !env.sky.storm && Q.flare) scene.add(flare);
+  fx.setWeather(env.weather || null);
+  G.lightning = env.sky.storm ? 4 : 0;
+}
+
+// =====================================================================
+// CITY: STORY missions and FREE ROAM
+// =====================================================================
+const city = new CityMode({
+  scene, camera, audio, input, hud, save, saveGame, toast: t => toast(t),
+  quality: () => ({ Q, name: qName }), applyEnv,
+  startCity: o => startCity(o), exitCity: () => exitCity(),
+  shake: k => { cam.shake = Math.min(1, cam.shake + k); },
+});
+async function startCity(opts) {
+  if (G.busy) return;
+  G.busy = true; G.state = 'loading';
+  $('loading').classList.remove('hidden'); $('loadTxt').textContent = 'LOADING PORT VELOCITY...'; $('loadFill').style.width = '5%';
+  hideOverlays(); $('hud').classList.add('hidden'); $('touch').classList.add('hidden');
+  await sleep(30);
+  try {
+    await ensureFleet();
+    if (fx.low !== (qName === 'low')) { scene.remove(fx.group); fx = new FX(scene, Q, qName === 'low'); }
+    fx.clear();
+    disposeWorld(); G.track = null; G.level = null; G.online = null; G.remote = null; G.ais = [];
+    G.inCity = true;
+    await city.start(opts);
+    G.player = city.player; G.cars = city.cars;
+    try { await renderer.compileAsync?.(scene, camera); } catch (e) { /* optional */ }
+  } finally { G.busy = false; $('loading').classList.add('hidden'); }
+  G.state = 'city'; cam.t = 0; cam.heading = G.player.heading; cam.y = undefined;
+  $('hud').classList.remove('hidden'); $('touch').classList.toggle('hidden', !IS_TOUCH); $('lights').classList.add('hidden');
+  $('cityHud').classList.remove('hidden'); document.body.classList.add('playing', 'city');
+  input.calibrate();
+}
+async function exitCity() {
+  city.stop(); G.inCity = false; document.body.classList.remove('city', 'playing');
+  $('cityHud').classList.add('hidden'); $('cityRes').classList.add('hidden');
+  await loadLevel(G.levelIdx || 0);           // a race track is the backdrop of the menus
+  toMenu();
+}
+function updateCityFrame(dt) {
+  if (G.state === 'city') city.update(dt);
+  const p = city.player; if (!p) return;
+  G.player = p; G.cars = city.cars.length ? city.cars : [p];
+  p.smoking = city.health < 35;
+  if (fleet) fleet.interpolate(G.cars, G.state === 'city' ? city.acc / STEP : 1);
+  updateCamera(dt);
+  camera.updateMatrixWorld();
+  if (fleet) {
+    fleet.hiDist = qName === 'low' ? 0 : qName === 'medium' ? 18 : 30; fleet.loDist = qName === 'low' ? 15 : 30; fleet.shadowDist = qName === 'low' ? 40 : 80;
+    fleet.update(G.cars, camera);
+  }
+  updateShadowCamera();
+  fx.update(dt, camera, G.cars, fleet, { night: !!city.env?.night, wet: false, dustColor: [0.55, 0.5, 0.45], time: city.t });
+  let rival = null, rd = 1e9;
+  for (const c of G.cars) { if (c === p || !c.visible) continue; const d = Math.hypot(c.pos.x - p.pos.x, c.pos.y - p.pos.y); if (d < rd) { rd = d; rival = c; } }
+  const pan = rival ? clamp(((rival.pos.x - p.pos.x) * Math.cos(cam.heading) - (rival.pos.y - p.pos.y) * Math.sin(cam.heading)) / Math.max(rd, 1), -1, 1) * 0.8 : 0;
+  audio.update(dt, { active: G.state === 'city' && !city.dialog && !city.paused && !document.hidden, car: p, rival, rivalDist: rd, rivalPan: pan, rain: false });
 }
 
 function setupCars(L, track, opts) {
@@ -407,8 +470,11 @@ function updateKinematic(c, dt) {
 }
 function bindRoom(room) {
   G.room = room;
+  G.voice = new Voice(() => { audio.init(); return audio.ctx; }, (k, d) => room.sendFast(k, d, false));
+  document.body.classList.add('online'); G.voiceKey = '';
   room.on('msg', (k, d) => {
-    if (k === 'st') onState(d);
+    if (k === 'vo') G.voice?.onFrame(d);
+    else if (k === 'st') onState(d);
     else if (k === 'room' && room.role === 'guest') {
       G.lobbyState = d; renderLobby();
       if (d?.phase === 'lobby' && ['results', 'menu'].includes(G.state)) { toMenuScene(); showLobby(); }
@@ -435,6 +501,8 @@ function pushRoom() {
 }
 function leaveRoom() {
   if (G.room) { G.room.close(); G.room = null; }
+  if (G.voice) { G.voice.dispose(); G.voice = null; updateVoiceUI(); }
+  document.body.classList.remove('online');
   G.online = null; clearInterval(G.roomT);
   if (G.remote?.tag) scene.remove(G.remote.tag);
   clearInterval(G.readyT); clearTimeout(G.waitT);
@@ -515,7 +583,13 @@ function updateCamera(dt) {
     // rigid follow (no positional lag at speed); only height is smoothed for bumps / hills
     cam.y = cam.y === undefined || G.state === 'countdown' ? py + ht : lerp(cam.y, py + ht, Math.min(1, dt * 8));
     cam.pos.set(px + Math.sin(hh) * d, cam.y, pz + Math.cos(hh) * d);
-    const groundY = G.track.nearest(cam.pos.x, cam.pos.z, p.idx).y + 0.7;
+    if (G.inCity && city.world) {   // keep the camera out of buildings: slide it towards the car
+      for (let k = 1; k <= 6; k++) {
+        const t = k / 6, x = px + (cam.pos.x - px) * t, z = pz + (cam.pos.z - pz) * t;
+        if (city.world.blocked(x, z, 0.5)) { const tt = Math.max(0.2, (k - 1.5) / 6); cam.pos.x = px + (cam.pos.x - px) * tt; cam.pos.z = pz + (cam.pos.z - pz) * tt; break; }
+      }
+    }
+    const groundY = (G.inCity ? city.world.groundY(cam.pos.x, cam.pos.z) : G.track.nearest(cam.pos.x, cam.pos.z, p.idx).y) + 0.7;
     if (cam.pos.y < groundY) cam.pos.y = groundY;
     camera.position.set(cam.pos.x + jx, cam.pos.y + jy, cam.pos.z);
     camera.lookAt(px - Math.sin(cam.heading) * 5, py + 0.95, pz - Math.cos(cam.heading) * 5);
@@ -543,6 +617,7 @@ function updateShadowCamera() {
 // MAIN LOOP
 // =====================================================================
 function updateGame(dt) {
+  if (G.inCity) { updateCityFrame(dt); return; }
   const s = G.state;
   if (s === 'countdown') {
     const left = (G.startAt - clock()) / 1000;
@@ -586,9 +661,9 @@ function updateGame(dt) {
   updateShadowCamera();
   if (G.track && ['waiting', 'countdown', 'race', 'finished'].includes(G.state)) {
     hud.update(dt, G);
-    if (G.room) $('netTxt').textContent = `${G.room.mode} · ${Math.round(G.room.rtt)} ms`;
+    if (G.room) $('netTxt').textContent = `${G.room.mode} · ${Math.round(G.room.rtt)} ms · ${G.voice?.on ? 'MIC ON' : 'MIC OFF'}${IS_TOUCH ? '' : ' (V)'}`;
   }
-  if (G.track) fx.update(dt, camera, G.cars, fleet, { night: !!G.level?.env.night, wet: !!G.level?.env.wet, dustColor: G.level?.env.ground === 'sand' ? [0.85, 0.72, 0.55] : G.level?.env.ground === 'snow' ? [1, 1, 1] : [0.62, 0.55, 0.45] });
+  if (G.track) fx.update(dt, camera, G.cars, fleet, { time: G.raceTime, night: !!G.level?.env.night, wet: !!G.level?.env.wet, dustColor: G.level?.env.ground === 'sand' ? [0.85, 0.72, 0.55] : G.level?.env.ground === 'snow' ? [1, 1, 1] : [0.62, 0.55, 0.45] });
   const racing = ['countdown', 'race', 'finished'].includes(G.state);
   let rival = null, rd = 1e9;
   if (racing) for (const c of G.cars) { if (c === G.player || !c.visible) continue; const d = Math.hypot(c.pos.x - G.player.pos.x, c.pos.y - G.player.pos.y); if (d < rd) { rd = d; rival = c; } }
@@ -602,17 +677,18 @@ function frame(now) {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
   updateGame(dt);
   dynamicResolution(dt);
+  if (G.voice || G.voiceKey) updateVoiceUI();
   if (Q.post && composer) composer.render(dt); else renderer.render(scene, camera);
 }
 
 // =====================================================================
 // UI
 // =====================================================================
-const OVERLAYS = ['menu', 'career', 'garage', 'settings', 'online', 'lobby', 'pauseMenu', 'results'];
+const OVERLAYS = ['menu', 'career', 'story', 'roam', 'garage', 'settings', 'online', 'lobby', 'pauseMenu', 'results', 'cityRes'];
 function hideOverlays() { OVERLAYS.forEach(id => $(id).classList.add('hidden')); }
 function show(id) {
   hideOverlays(); $(id).classList.remove('hidden'); cam.garage = id === 'garage';
-  if (id === 'menu') renderMenu(); if (id === 'career') renderCareer(); if (id === 'garage') renderGarage(); if (id === 'settings') renderSettings(); if (id === 'online') renderOnline();
+  if (id === 'menu') renderMenu(); if (id === 'career') renderCareer(); if (id === 'story') renderStory(); if (id === 'roam') renderRoam(); if (id === 'garage') renderGarage(); if (id === 'settings') renderSettings(); if (id === 'online') renderOnline();
 }
 let toastT = 0;
 function toast(t) { const el = $('toast'); el.textContent = t; el.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => { el.style.opacity = 0; }, 2600); }
@@ -625,8 +701,8 @@ applyBodyFlags();
 function renderMenu() {
   coinsUI();
   $('helpTxt').innerHTML = IS_TOUCH
-    ? 'Phone ko landscape karein. ◀ ▶ se steer (ya Settings me TILT), GAS / BRAKE, NITRO se boost, DRIFT se drift.<br>Top 3 me finish karo to next level unlock hoga aur coins milenge.'
-    : 'Arrow keys / WASD: drive · SHIFT: nitro · SPACE: drift · C: camera · R: reset car · ESC: pause · Gamepad supported<br>Top 3 me finish karo to next level unlock hoga aur coins milenge.';
+    ? 'Turn your phone sideways. Steer with ◀ ▶ (or TILT in Settings), use GAS / BRAKE, NITRO for a boost and DRIFT to slide.<br>Finish in the top 3 to unlock the next level and earn coins.'
+    : 'Arrow keys / WASD: drive · SHIFT: nitro · SPACE: drift · C: camera · R: reset car · ESC: pause · Gamepad supported<br>Finish in the top 3 to unlock the next level and earn coins.';
 }
 function renderCareer() {
   coinsUI();
@@ -638,9 +714,27 @@ function renderCareer() {
       <div class="meta">${l.laps} LAPS · ${mode}${l.env.night ? ' · NIGHT' : ''}${l.env.weather ? ' · ' + l.env.weather.toUpperCase() : ''}${best ? ' · BEST ' + fmt(best) : ''}</div></div>`;
   }).join('');
   document.querySelectorAll('#levels .card').forEach(c => c.addEventListener('click', () => {
-    const i = +c.dataset.i; if (i >= save.unlocked) { toast('Pichla level top 3 me khatam karo'); return; }
+    const i = +c.dataset.i; if (i >= save.unlocked) { toast('Finish the previous level in the top 3 first'); return; }
     audio.init(); goFullscreen(); startCareer(i);
   }));
+}
+function renderStory() {
+  coinsUI();
+  const done = save.story || 0;
+  $('missions').innerHTML = STORY.map((m, i) => {
+    const locked = i > done, ok = i < done;
+    return `<div class="card ${locked ? 'locked' : ''}" data-i="${i}" style="background:${['linear-gradient(135deg,#3a4656,#8a9bb0)', 'linear-gradient(135deg,#d9814a,#f3c86b)', 'linear-gradient(135deg,#0a3a5a,#2a8ad0)'][m.time === 'night' ? 2 : m.time === 'sunset' ? 1 : 0]}">
+      <div class="stars">${ok ? '✔' : ''}</div><h3>${i + 1}. ${esc(m.title)}</h3><p>${esc(m.desc)}</p>
+      <div class="meta">${m.time.toUpperCase()} · REWARD ${m.reward.toLocaleString()}</div></div>`;
+  }).join('');
+  document.querySelectorAll('#missions .card').forEach(c => c.addEventListener('click', () => {
+    const i = +c.dataset.i; if (i > (save.story || 0)) { toast('Finish the previous mission first'); return; }
+    audio.init(); goFullscreen(); startCity({ mission: i });
+  }));
+}
+function renderRoam() {
+  coinsUI();
+  document.querySelectorAll('#roamTimes .card').forEach(c => { c.onclick = () => { audio.init(); goFullscreen(); startCity({ roam: true, time: c.dataset.t }); }; });
 }
 async function startCareer(i) {
   if (G.busy) return;
@@ -698,11 +792,11 @@ function renderOnline() {
 $('nameIn').addEventListener('input', () => { save.name = cleanName($('nameIn').value); saveGame(); });
 $('codeIn').addEventListener('input', () => { $('codeIn').value = normCode($('codeIn').value); });
 function onlineMsg(t, err) { const m = $('onlineMsg'); m.textContent = t; m.classList.toggle('err', !!err); }
-const ERR = { NO_SERVER: 'Game server tak nahi pahunch paye. Internet check karein.', NOT_FOUND: 'Room nahi mila. Code check karein ya host se naya code lein.', FULL: 'Room full hai (2 players).', BAD_CODE: 'Code 6 letters ka hona chahiye.' };
+const ERR = { NO_SERVER: 'Could not reach the game server. Check your internet connection.', NOT_FOUND: 'Room not found. Check the code or ask the host for a new one.', FULL: 'This room is full (2 players).', BAD_CODE: 'The code must have 6 letters.' };
 $('bCreate').addEventListener('click', async () => {
   if (G.room) return;
   audio.init(); save.name = cleanName($('nameIn').value || save.name); $('nameIn').value = save.name; saveGame();
-  onlineMsg('Room ban raha hai...');
+  onlineMsg('Creating room...');
   try {
     const r = await Room.create(save.name, CAR_COLORS[save.color]);
     bindRoom(r); G.lobbyPhase = 'lobby';
@@ -729,7 +823,7 @@ function renderLobby() {
   const me = { name: save.name || 'You', color: CAR_COLORS[save.color] }, other = r.peer;
   const rows = host ? [[me, 'HOST · YOU'], [other, 'GUEST']] : [[other, 'HOST'], [me, 'YOU']];
   $('players').innerHTML = rows.map(([p, tag]) => p ? `<div class="pl"><span class="dot" style="background:${hexCss(p.color)}"></span>${esc(p.name)}<span class="tag">${tag}</span></div>`
-    : `<div class="pl wait"><span class="dot" style="background:#555"></span>Waiting for friend... code share karein<span class="tag">${tag}</span></div>`).join('');
+    : `<div class="pl wait"><span class="dot" style="background:#555"></span>Waiting for your friend... share the code<span class="tag">${tag}</span></div>`).join('');
   $('hostOpts').classList.toggle('hidden', !host);
   if (host) {
     $('lobbyTracks').innerHTML = LEVELS.map((l, i) => `<span class="${i === G.lobby.lv ? 'on' : ''}" data-i="${i}">${i + 1}. ${esc(l.name)}</span>`).join('');
@@ -737,10 +831,10 @@ function renderLobby() {
     renderOpts($('optAi'), G.lobby.ai, v => { G.lobby.ai = +v; renderLobby(); pushRoom(); });
     renderOpts($('optLaps'), G.lobby.laps, v => { G.lobby.laps = +v; renderLobby(); pushRoom(); });
     $('bStart').classList.toggle('off', !r.peer);
-    $('guestInfo').textContent = r.peer ? '' : 'Friend ke join hone ka intezar...';
+    $('guestInfo').textContent = r.peer ? '' : 'Waiting for your friend to join...';
   } else {
     const st = G.lobbyState;
-    $('guestInfo').textContent = st ? `Track: ${LEVELS[clamp(st.lv | 0, 0, 9)].name} · ${st.ai | 0} AI · ${st.laps | 0} laps — host start karega` : 'Host se connect ho gaye. Host race start karega...';
+    $('guestInfo').textContent = st ? `Track: ${LEVELS[clamp(st.lv | 0, 0, 9)].name} · ${st.ai | 0} AI · ${st.laps | 0} laps. The host will start the race.` : 'Connected. The host will start the race...';
   }
 }
 $('bStart').addEventListener('click', () => {
@@ -758,14 +852,37 @@ $('bCopy').addEventListener('click', async () => {
 $('bShare').addEventListener('click', async () => {
   const code = G.room?.code; if (!code) return;
   const url = location.origin + location.pathname + '?room=' + code;
-  const text = `Velocity Rush me mere saath race karo! Invite code: ${code}`;
+  const text = `Race me in Velocity Rush! Invite code: ${code}`;
   try { if (navigator.share) await navigator.share({ title: 'Velocity Rush', text, url }); else { await navigator.clipboard.writeText(text + ' ' + url); toast('Invite link copied'); } }
   catch (e) { /* user cancelled */ }
 });
 
+// ---------------- voice chat
+const VOICE_ERR = { UNSUPPORTED: 'Voice chat is not supported in this browser', DENIED: 'Microphone blocked. Allow it in the browser settings.', NO_MIC: 'No microphone found' };
+async function toggleMic() {
+  if (!G.voice) return;
+  audio.init();
+  const err = await G.voice.toggle();
+  toast(err ? VOICE_ERR[err] : G.voice.on ? 'Microphone on. Your friend can hear you.' : 'Microphone off');
+  updateVoiceUI();
+}
+function updateVoiceUI() {
+  const v = G.voice; if (v) v.update();
+  const on = !!(v && v.on), talk = !!(v && v.talking), peer = !!(v && v.peerTalking), key = `${on}${talk}${peer}`;
+  if (key === G.voiceKey) return; G.voiceKey = key;
+  $('bMic').textContent = on ? 'VOICE: ON' : 'VOICE: OFF';
+  for (const id of ['bMic', 'tMic']) { $(id).classList.toggle('on', on); $(id).classList.toggle('talk', talk); }
+  const name = G.room?.peer?.name || 'Friend';
+  for (const id of ['voiceInd', 'voiceLobby']) { const el = $(id); el.textContent = peer ? `${name} is talking` : ''; el.classList.toggle('hidden', !peer); }
+  audio.duck(peer);
+}
+$('bMic').addEventListener('click', toggleMic);
+
 // ---------------- pause & results
 input.onAction = a => {
-  if (a === 'pause') { if (['race', 'countdown'].includes(G.state) || (G.online && G.state === 'waiting')) pauseGame(); else if (G.state === 'paused') resumeGame(); }
+  if (a === 'mic') { toggleMic(); return; }
+  if (a === 'pause') { if (['race', 'countdown', 'city'].includes(G.state) || (G.online && G.state === 'waiting')) pauseGame(); else if (G.state === 'paused') resumeGame(); }
+  if (a === 'reset' && G.state === 'city') { city.resetCar(); return; }
   if (a === 'cam') { cam.mode = (cam.mode + 1) % 3; }
   if (a === 'reset' && G.state === 'race' && !G.player.finished) {
     const n = G.track.nearest(G.player.pos.x, G.player.pos.y, G.player.idx);
@@ -784,10 +901,14 @@ function resumeGame() {
   G.startAt += clock() - G.pausedAt; G.state = G.pausedFrom; input.calibrate();
 }
 $('bResume').addEventListener('click', resumeGame);
-$('bRestart').addEventListener('click', () => { $('pauseMenu').classList.add('hidden'); startCareer(G.levelIdx); });
-$('bQuit').addEventListener('click', () => { $('pauseMenu').classList.add('hidden'); if (G.online) leaveRoom(); else toMenu(); });
+$('bRestart').addEventListener('click', () => {
+  $('pauseMenu').classList.add('hidden');
+  if (G.inCity) { const m = city.mission; startCity(m && m.kind === 'story' ? { mission: m.index } : { roam: true, time: city.time }); return; }
+  startCareer(G.levelIdx);
+});
+$('bQuit').addEventListener('click', () => { $('pauseMenu').classList.add('hidden'); if (G.inCity) exitCity(); else if (G.online) leaveRoom(); else toMenu(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && ['race', 'countdown'].includes(G.state) && !G.online) pauseGame();
+  if (document.hidden && ['race', 'countdown', 'city'].includes(G.state) && !G.online) pauseGame();
   if (!document.hidden && G.room) G.room.wake();      // reconnect at once after e.g. sharing the code on WhatsApp
 });
 // tell the friend right away when this tab is closed or reloaded
@@ -802,15 +923,15 @@ function showResults() {
   if (G.online) {
     coins = p.finished ? (pos === 1 ? REWARDS.online[0] : REWARDS.online[1]) : 0;
     const fr = G.remote, frPos = fr ? order.indexOf(fr) + 1 : 0;
-    msg = fr && fr.finished ? (pos < frPos ? `Aapne ${fr.name} ko hara diya!` : `${fr.name} jeet gaya. Rematch?`) : `${fr ? fr.name : 'Friend'} abhi race kar raha hai...`;
+    msg = fr && fr.finished ? (pos < frPos ? `You beat ${fr.name}!` : `${fr.name} won. Rematch?`) : `${fr ? fr.name : 'Your friend'} is still racing...`;
   } else if (G.mode === 'time') {
     const medal = p.finished ? medalFor(p.finishTime) : 'none';
     stars = { gold: 3, silver: 2, bronze: 1, none: 0 }[medal]; coins = REWARDS.time[medal];
-    msg = medal === 'none' ? `Bronze ke liye ${fmt(G.targets.bronze)} se kam time chahiye` : `${medal.toUpperCase()} MEDAL!  Gold: ${fmt(G.targets.gold)}`;
+    msg = medal === 'none' ? `Beat ${fmt(G.targets.bronze)} for a bronze medal` : `${medal.toUpperCase()} MEDAL!  Gold: ${fmt(G.targets.gold)}`;
   } else {
     stars = p.eliminated ? 0 : pos === 1 ? 3 : pos === 2 ? 2 : pos === 3 ? 1 : 0;
     coins = p.eliminated ? 50 : REWARDS.race[Math.min(3, pos - 1)];
-    msg = p.eliminated ? 'Aap eliminate ho gaye. Phir se try karo!' : stars ? (G.levelIdx === LEVELS.length - 1 ? 'CHAMPION! Saare levels complete!' : 'Next level unlock ho gaya!') : 'Top 3 me aao next level unlock karne ke liye.';
+    msg = p.eliminated ? 'You were eliminated. Try again!' : stars ? (G.levelIdx === LEVELS.length - 1 ? 'CHAMPION! All levels complete!' : 'Next level unlocked!') : 'Finish in the top 3 to unlock the next level.';
   }
   coins = Math.round(coins * (1 + G.levelIdx * 0.08));
   if (!G.online) {
@@ -878,7 +999,7 @@ function goFullscreen() {
 })();
 // handy for automated tests and debugging in the console
 window.__vr = {
-  G, save, LEVELS, input, renderer, scene, camera, startCareer, loadLevel, startCountdown, showResults, Room,
+  G, save, LEVELS, input, renderer, scene, camera, startCareer, loadLevel, startCountdown, showResults, Room, city, startCity, exitCity, STORY,
   sim(sec, dt = 1 / 60) { for (let t = 0; t < sec; t += dt) { G.warp += dt * 1000; updateGame(dt); } },
   autopilot(on) { G.autopilot = on; },
   get quality() { return qName; }, get scale() { return scale; }, get fps() { return dyn.fps; }, get fleet() { return fleet; },

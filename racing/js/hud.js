@@ -29,15 +29,19 @@ export class HUD {
     this.set('lap', this.el.lap, `LAP ${Math.min(g.laps, Math.max(1, p.lap))}/${g.laps}`);
     this.set('time', this.el.time, fmt(Math.max(0, g.raceTime)));
     this.set('best', this.el.best, (g.mode === 'time' && g.targets ? `GOLD ${fmt(g.targets.gold)}  ·  ` : '') + 'BEST ' + fmt(p.bestLap));
+    this.speedo(p);
+    if (this.frame % 2 === 0) this.drawMap(g);
+    if (this.frame % 10 === 0 && g.mode !== 'time') this.drawBoard(order, p, g);
+    this.centerT -= dt; this.el.center.style.opacity = this.centerT > 0 ? Math.min(1, this.centerT * 2.5) : 0;
+    this.noticeT -= dt; this.el.notice.style.opacity = this.noticeT > 0 ? Math.min(1, this.noticeT * 3) : 0;
+  }
+  // speed, gear, nitro and rev counter (also used in the city)
+  speedo(p) {
     const kmh = Math.round(p.speed * 3.6);
     this.set('spd', this.el.speed, String(kmh));
     this.set('gear', this.el.gear, p.gear < 0 ? 'R' : p.speed < 0.4 && p.input.throttle === 0 ? 'N' : String(p.gear + 1));
     this.el.nitro.style.width = (p.nitro * 100).toFixed(1) + '%';
     this.drawGauge(kmh, p.rpm, p.nitroOn);
-    if (this.frame % 2 === 0) this.drawMap(g);
-    if (this.frame % 10 === 0 && g.mode !== 'time') this.drawBoard(order, p, g);
-    this.centerT -= dt; this.el.center.style.opacity = this.centerT > 0 ? Math.min(1, this.centerT * 2.5) : 0;
-    this.noticeT -= dt; this.el.notice.style.opacity = this.noticeT > 0 ? Math.min(1, this.noticeT * 3) : 0;
   }
   drawBoard(order, p, g) {
     const N = g.track.N, me = order.indexOf(p);

@@ -24,7 +24,7 @@ function strip(track, profile, { uv = 'track', uTile = 14, vTile = 14, worldTile
       if (uv === 'world') { uvs[q * 2] = x / worldTile; uvs[q * 2 + 1] = z / worldTile; }
       else if (uv === 'unit') { uvs[q * 2] = j / (M - 1); uvs[q * 2 + 1] = v; }
       else { uvs[q * 2] = ul[j] / uTile; uvs[q * 2 + 1] = v; }
-      if (col) { const c = color(i, o); col[q * 3] = c; col[q * 3 + 1] = c; col[q * 3 + 2] = c; }
+      if (col) { const c = color(i, o); if (Array.isArray(c)) col.set(c, q * 3); else { col[q * 3] = c; col[q * 3 + 1] = c; col[q * 3 + 2] = c; } }
     }
     if (k < N && (!mask || (mask(i) && mask((i + 1) % N)))) {
       for (let j = 0; j < M - 1; j++) { const a = k * M + j, b = a + M; idx.push(a, a + 1, b, a + 1, b + 1, b); }
@@ -85,7 +85,7 @@ uniform float uRockTile; uniform float uRockStart; uniform vec3 uRockTint; unifo
 // ---------------------------------------------------------------- vegetation geometry
 function randomInSphere(rng) { let x, y, z; do { x = rng() * 2 - 1; y = rng() * 2 - 1; z = rng() * 2 - 1; } while (x * x + y * y + z * z > 1); return new THREE.Vector3(x, y, z); }
 function setNormals(g, fn) { const p = g.attributes.position, n = g.attributes.normal, v = new THREE.Vector3(); for (let i = 0; i < p.count; i++) { fn(v.set(p.getX(i), p.getY(i), p.getZ(i))); n.setXYZ(i, v.x, v.y, v.z); } }
-function broadleaf(rng, cards = 30) {
+export function broadleaf(rng, cards = 30) {
   const C = new THREE.Vector3(0, 6.2, 0), parts = [];
   for (let i = 0; i < cards; i++) {
     const p = randomInSphere(rng).multiply(new THREE.Vector3(2.5, 2.0, 2.5)).add(C);
@@ -139,7 +139,7 @@ function instancedMesh(geo, mat, list, colors, cast, receive) {
 // Large sets (trees, grass, lamps...) are split into spatial chunks, so the renderer can skip the chunks
 // that are off screen (and outside the shadow camera) instead of drawing the whole track every frame.
 const CHUNK = 320;
-function instanced(geo, mat, list, { cast = false, receive = true, colors = null } = {}) {
+export function instanced(geo, mat, list, { cast = false, receive = true, colors = null } = {}) {
   const tris = (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
   if (tris * list.length < 24000) return instancedMesh(geo, mat, list, colors, cast, receive);   // cheap set: one draw call
   const cells = new Map(), p = new THREE.Vector3();
@@ -232,11 +232,62 @@ export async function buildWorld({ level, track, Q }) {
     group.add(instanced(postGeo, new THREE.MeshStandardMaterial({ color: 0x6a6e72, metalness: 0.7, roughness: 0.5 }), posts, { cast: !low }));
   }
 
+  // ---- track lights and guidance: an LED strip on both barriers, road studs on the edge lines and
+  // chevron boards in tight corners. The outer side turns orange ~30 m before a corner, so the shape
+  // of the road can be read from far away, also at night, in rain and in fog.
+  const warn = new Float32Array(N), chevSide = new Int8Array(N);
+  for (let i = 0; i < N; i++) {
+    let best = 0;
+    for (let k = -4; k <= 14; k++) { const q = kappa[(i + k + N) % N]; if (Math.abs(q) > Math.abs(best)) best = q; }
+    warn[i] = Math.sign(best) * smooth(1 / 330, 1 / 140, Math.abs(best));
+  }
+  {
+    const base = new THREE.Color(env.led ?? 0xcfefff), hot = new THREE.Color(0xff6a1a), tmp = new THREE.Color();
+    const colorAt = (i, o) => { const w = Math.sign(o) === Math.sign(warn[i]) ? Math.abs(warn[i]) : 0; tmp.copy(base).lerp(hot, w); return [tmp.r, tmp.g, tmp.b]; };
+    const ledProf = env.barrier === 'jersey' ? [{ o: WALL - 0.05, h: 0.76 }, { o: WALL - 0.05, h: 0.93 }] : [{ o: WALL - 0.05, h: 0.58 }, { o: WALL - 0.05, h: 0.73 }];
+    const ledTex = TX.ledPulse();
+    const led = new THREE.Mesh(both(track, ledProf, { uv: 'unit', vTile: 12, color: colorAt }),
+      new THREE.MeshBasicMaterial({ map: ledTex, vertexColors: true, toneMapped: false, side: THREE.DoubleSide }));
+    group.add(led);
+    animated.push(dt => { ledTex.offset.y -= dt * 1.4; });   // pulses run in the race direction
+    // road studs ("cat's eyes") on both edge lines, glowing at night
+    const studGeo = new THREE.BoxGeometry(0.2, 0.045, 0.12).translate(0, 0.022, 0), studs = [], studCols = [], glow = [], glowCol = [];
+    for (let i = 0; i < N; i += 4) for (const s of [-1, 1]) {
+      const o = s * (HW - 0.45), p = P[i], r = R[i], x = p.x + r.x * o, z = p.z + r.z * o;
+      studs.push(new THREE.Matrix4().compose(new THREE.Vector3(x, p.y + 0.004, z), new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(-T[i].x, -T[i].z)), new THREE.Vector3(1, 1, 1)));
+      const c = new THREE.Color().fromArray(colorAt(i, o)); studCols.push(c);
+      if (night) { glow.push(x, p.y + 0.08, z); glowCol.push(c.r, c.g, c.b); }
+    }
+    group.add(instanced(studGeo, new THREE.MeshBasicMaterial({ toneMapped: false }), studs, { receive: false, colors: studCols }));
+    if (glow.length) {
+      const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(glow, 3)); gg.setAttribute('color', new THREE.Float32BufferAttribute(glowCol, 3));
+      group.add(new THREE.Points(gg, new THREE.PointsMaterial({ map: TX.lamp(), size: 0.9, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })));
+    }
+    // chevron boards on the outer side of tight corners, turned towards the approaching cars
+    const boards = [], legs = [], top = env.barrier === 'jersey' ? 1.1 : 0.82;
+    for (let i = 0; i < N; i += 5) {
+      const q = kappa[i]; if (Math.abs(q) < 1 / 115) continue;
+      const s = Math.sign(q);                                  // left turn (q > 0): the outside is on the right
+      if (env.stands && s > 0 && i > N - 80) continue;
+      const p = P[i], r = R[i], t = T[i], off = s * (WALL + 0.32);
+      const nx = -t.x * 0.6 - s * r.x * 0.8, nzv = -t.z * 0.6 - s * r.z * 0.8;
+      const g = new THREE.PlaneGeometry(1.4, 0.95);
+      if (s > 0) { const uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setX(k, 1 - uv.getX(k)); }   // arrows point into the turn
+      g.rotateY(Math.atan2(nx, nzv)); g.translate(p.x + r.x * off, p.y + top + 0.55, p.z + r.z * off); boards.push(g);
+      legs.push(new THREE.BoxGeometry(0.07, top + 0.1, 0.07).translate(p.x + r.x * (off + 0.05 * s), p.y + (top + 0.1) / 2 - 0.05, p.z + r.z * (off + 0.05 * s)));
+      for (let k = -5; k <= 5; k++) chevSide[(i + k + N) % N] = s;
+    }
+    if (boards.length) {
+      group.add(new THREE.Mesh(mergeGeometries(boards), new THREE.MeshBasicMaterial({ map: TX.chevron(), side: THREE.DoubleSide })));
+      const lg = new THREE.Mesh(mergeGeometries(legs), new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 0.6, metalness: 0.5 })); lg.castShadow = !low; group.add(lg);
+    }
+  }
+
   // ---- sponsor boards behind the barriers (one texture atlas, one draw call)
   {
     const boards = [], adH = env.barrier === 'jersey' ? 0.7 : 1.0;
     for (let i = 6; i < N; i += 17) for (const s of [1, -1]) {
-      if (rng() < 0.4) continue;
+      if (rng() < 0.4 || chevSide[i] === s) continue;
       const p = P[i], r = R[i], t = T[i], ad = (rng() * 8) | 0;
       const g = new THREE.PlaneGeometry(6.5, adH);
       const uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setY(k, (7 - ad + uv.getY(k)) / 8);
@@ -423,14 +474,17 @@ export async function buildWorld({ level, track, Q }) {
   const glowPts = [], pools = [];
   if (env.lamps) {
     const lamp = await loadGltf('models/street_lamp.glb');
-    const list = [], step = env.flood ? 36 : 28;
+    const list = [], step = env.flood ? 32 : night ? 22 : 28;
     for (let k = 0, i = 9; i < N - 2; i += step, k++) {
       const s = k % 2 ? 1 : -1, p = P[i], r = R[i];
       if (env.stands && i > N - 75) continue;
       const x = p.x + r.x * (WALL + 1.3) * s, z = p.z + r.z * (WALL + 1.3) * s;
       list.push(M4(x, p.y - 0.2, z, Math.atan2(r.x * s, r.z * s) + Math.PI / 2, env.flood ? 2.6 : 1.9));
       glowPts.push(x - r.x * s * (env.flood ? 1.0 : 0.1), p.y + (env.flood ? 9.6 : 7.0), z - r.z * s * (env.flood ? 1.0 : 0.1));
-      pools.push(M4(p.x + r.x * (WALL - 5) * s, p.y + 0.03, p.z + r.z * (WALL - 5) * s, 0, env.flood ? 26 : 17));
+      // the pool follows the slope of the road (a flat quad on a hill cuts into the road and shows a hard edge)
+      const po = (env.flood ? HW - 2 : HW - 1) * s, ps = env.flood ? 28 : 21, t = T[i];
+      const ax = new THREE.Vector3(r.x, 0, r.z), az = new THREE.Vector3(-t.x, -t.y, -t.z), ay = new THREE.Vector3().crossVectors(az, ax).normalize();
+      pools.push(new THREE.Matrix4().makeBasis(ax, ay, az).scale(new THREE.Vector3(ps, 1, ps * 1.45)).setPosition(p.x + r.x * po, p.y + 0.04, p.z + r.z * po));
     }
     if (lamp) {
       lamp.scene.updateMatrixWorld(true);

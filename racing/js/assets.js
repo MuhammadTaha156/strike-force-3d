@@ -213,8 +213,20 @@ export const TX = {
   flame: () => once('flame', () => radial([[0, 'rgba(230,245,255,1)'], [0.35, 'rgba(90,170,255,.9)'], [1, 'rgba(30,80,255,0)']])),
   glow: () => once('glow', () => radial([[0, 'rgba(255,240,210,1)'], [0.25, 'rgba(255,210,150,.55)'], [1, 'rgba(255,180,110,0)']])),
   // car head / tail lamp glare: bright core with a short falloff, so it stays a small point of light
+  // LED strip on the barriers: a bright pulse every texture repeat (scrolled along the track)
+  ledPulse: () => once('ledPulse', () => {
+    const c = canvas(4, 128), g = c.getContext('2d'), id = g.createImageData(4, 128);
+    for (let y = 0; y < 128; y++) { const t = (y - 64) / 10, v = Math.round(255 * (0.72 + 0.28 * Math.exp(-t * t))); for (let x = 0; x < 4; x++) { const i = (y * 4 + x) * 4; id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255; } }
+    g.putImageData(id, 0, 0); return toTexture(c, { aniso: false }); }),
+  // corner warning board: white chevrons on red (pointing right; mirrored in left turns)
+  chevron: () => once('chevron', () => {
+    const c = canvas(256, 160), g = c.getContext('2d');
+    g.fillStyle = '#f4f4f0'; g.fillRect(0, 0, 256, 160); g.fillStyle = '#d4161a'; g.fillRect(8, 8, 240, 144);
+    g.strokeStyle = '#f4f4f0'; g.lineWidth = 22; g.lineJoin = 'miter'; g.lineCap = 'butt';
+    for (const x of [62, 140]) { g.beginPath(); g.moveTo(x, 30); g.lineTo(x + 46, 80); g.lineTo(x, 130); g.stroke(); }
+    return toTexture(c, { repeat: false }); }),
   lamp: () => once('lamp', () => radial([[0, 'rgba(255,255,255,1)'], [0.1, 'rgba(255,255,255,.85)'], [0.22, 'rgba(255,255,255,.32)'], [0.45, 'rgba(255,255,255,.08)'], [1, 'rgba(255,255,255,0)']])),
-  pool: () => once('pool', () => radial([[0, 'rgba(255,214,160,.5)'], [0.6, 'rgba(255,200,140,.18)'], [1, 'rgba(255,190,120,0)']])),
+  pool: () => once('pool', () => radial([[0, 'rgba(255,220,170,.62)'], [0.5, 'rgba(255,206,150,.3)'], [1, 'rgba(255,190,120,0)']])),
   spark: () => once('spark', () => radial([[0, 'rgba(255,252,230,1)'], [0.14, 'rgba(255,214,120,.95)'], [0.38, 'rgba(255,150,40,.22)'], [1, 'rgba(255,110,0,0)']], 32)),
   flake: () => once('flake', () => radial([[0, 'rgba(255,255,255,1)'], [0.5, 'rgba(255,255,255,.6)'], [1, 'rgba(255,255,255,0)']], 32)),
   blob: () => once('blob', () => radial([[0, 'rgba(0,0,0,.55)'], [0.55, 'rgba(0,0,0,.3)'], [1, 'rgba(0,0,0,0)']], 64)),
@@ -230,9 +242,9 @@ export const TX = {
     gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(220,230,255,.8)'); g.fillStyle = gr; g.fillRect(3, 0, 2, 64); return toTexture(c, { repeat: false }); }),
   markings: () => once('markings', () => {
     const c = canvas(256, 1024), g = c.getContext('2d'), r = mulberry32(5);
-    g.fillStyle = 'rgba(240,240,234,.93)'; g.fillRect(6, 0, 5, 1024); g.fillRect(245, 0, 5, 1024);
+    g.fillStyle = 'rgba(246,246,240,.97)'; g.fillRect(5, 0, 8, 1024); g.fillRect(243, 0, 8, 1024);
     g.globalCompositeOperation = 'destination-out';            // worn paint
-    for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(0,0,0,${0.2 + r() * 0.6})`; g.fillRect(r() * 256, r() * 1024, 1 + r() * 3, 1 + r() * 5); }
+    for (let i = 0; i < 450; i++) { g.fillStyle = `rgba(0,0,0,${0.2 + r() * 0.6})`; g.fillRect(r() * 256, r() * 1024, 1 + r() * 3, 1 + r() * 5); }
     return toTexture(c, { srgb: true });
   }),
   kerb: () => once('kerb', () => {

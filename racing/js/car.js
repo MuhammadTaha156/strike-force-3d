@@ -94,11 +94,17 @@ export class Car {
     const v = Math.hypot(vF, vR);
 
     // --- surface under each axle side (left / right wheels)
-    const n = tr.nearest(this.pos.x, this.pos.y, this.idx, 12);
-    this.near = n;
-    const Rt = tr.R[n.i], cr = rx * Rt.x + rz * Rt.z;
-    const offL = n.off - S.wheelX * cr, offR = n.off + S.wheelX * cr;
-    const sL = env.surface(offL, n.i), sR = env.surface(offR, n.i);
+    let sL, sR;
+    if (env.city) {          // open city: look the surface up under the left and right wheels
+      sL = env.city.surfaceAt(this.pos.x - rx * S.wheelX, this.pos.y - rz * S.wheelX);
+      sR = env.city.surfaceAt(this.pos.x + rx * S.wheelX, this.pos.y + rz * S.wheelX);
+    } else {
+      const n = tr.nearest(this.pos.x, this.pos.y, this.idx, 12);
+      this.near = n;
+      const Rt = tr.R[n.i], cr = rx * Rt.x + rz * Rt.z;
+      const offL = n.off - S.wheelX * cr, offR = n.off + S.wheelX * cr;
+      sL = env.surface(offL, n.i); sR = env.surface(offR, n.i);
+    }
     const sLeft = SURF[sL], sRight = SURF[sR];
     const muSide = (sLeft.mu + sRight.mu) / 2 * env.grip * this.grip * S.mu;
     this.onKerb = (sLeft.bump ? 1 : 0) + (sRight.bump ? 1 : 0);
@@ -215,6 +221,7 @@ export class Car {
     this.axF = lerp(this.axF, ax, Math.min(1, dt * 10)); this.ay = lerp(this.ay, ay, Math.min(1, dt * 8));
     this.spin += vF / S.wheelR * dt;
 
+    if (env.city) { this.cityGround(env.city, dt); return; }
     // --- barriers
     this.walls(tr, dt);
     // --- vertical: follow road / ground
@@ -227,6 +234,16 @@ export class Car {
     this.pitch = this.slopePitch + clamp(this.axF * 0.0042, -0.045, 0.035);
     this.roll = lerp(this.roll, clamp(this.ay * 0.0055, -0.07, 0.07), Math.min(1, dt * 6)) + (this.onKerb ? (Math.random() - 0.5) * 0.012 : 0);
     this.wrongT = (dirSign < 0 && v > 4) ? this.wrongT + dt : 0;
+  }
+
+  // open city: buildings and other obstacles, curbs (sidewalks are 15 cm higher), flat ground
+  cityGround(city, dt) {
+    city.collide(this);
+    this.y += (city.groundY(this.pos.x, this.pos.y) - this.y) * Math.min(1, dt * 22);
+    this.slopePitch = lerp(this.slopePitch, 0, Math.min(1, dt * 8));
+    this.pitch = this.slopePitch + clamp(this.axF * 0.0042, -0.045, 0.035);
+    this.roll = lerp(this.roll, clamp(this.ay * 0.0055, -0.07, 0.07), Math.min(1, dt * 6)) + (this.onKerb ? (Math.random() - 0.5) * 0.012 : 0);
+    this.wrongT = 0;
   }
 
   walls(tr, dt) {
@@ -369,7 +386,7 @@ const TAIL_ON = new THREE.Color(3.2, 0.12, 0.08), TAIL_OFF = new THREE.Color(0.5
 
 export class CarFleet {
   constructor({ hi, lo, far, ao, max, physical, hiDist = 34, loDist = 55 }) {
-    this.max = max; this.hiDist = hiDist; this.loDist = loDist;
+    this.max = max; this.hiDist = hiDist; this.loDist = loDist; this.shadowDist = 120;
     const paint = physical
       ? new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.75, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.04 })
       : new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.7, roughness: 0.24 });
@@ -426,11 +443,11 @@ export class CarFleet {
     this.frustum.setFromProjectionMatrix(_m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const l of this.lods) l.count = 0; let aoN = 0, shN = 0;
     for (const c of cars) {
-      if (!c.visible) continue;
+      if (!c.visible || aoN >= this.max) continue;
       const x = c.rx, z = c.rz, y = c.ry, h = c.rh;
       _p.set(x, y, z); _e.set(c.pitch, h, c.roll); _q.setFromEuler(_e); _m.compose(_p, _q, _one);
       this.ao.setMatrixAt(aoN, _m);
-      if (camera.position.distanceToSquared(_p) < 120 * 120) this.shadow.setMatrixAt(shN++, _m);
+      if (camera.position.distanceToSquared(_p) < this.shadowDist * this.shadowDist) this.shadow.setMatrixAt(shN++, _m);
       aoN++;
       this.sphere.center.set(x, y + 0.6, z);
       if (!this.frustum.intersectsSphere(this.sphere)) continue;

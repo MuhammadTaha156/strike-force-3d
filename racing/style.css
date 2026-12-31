@@ -66,7 +66,7 @@ body.tilt .steer { display: none; }
 #tPause { left: 50%; transform: translateX(-140%); } #tCam { left: 50%; transform: translateX(-50%); } #tReset { left: 50%; transform: translateX(40%); font-size: 9px; }
 
 /* ---------------- menus ---------------- */
-.overlay { position: fixed; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+.overlay { position: fixed; inset: 0; z-index: 20; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
   background: radial-gradient(ellipse at 50% 0%, rgba(25,32,48,.78), rgba(5,6,9,.94)); display: flex; flex-direction: column; align-items: center;
   padding: max(16px, 3vh) max(14px, env(safe-area-inset-right)) 30px max(14px, env(safe-area-inset-left)); }
 .overlay.clear { background: linear-gradient(90deg, rgba(5,6,9,.0) 40%, rgba(5,6,9,.75)); align-items: flex-end; }
@@ -164,4 +164,60 @@ input:focus { border-color: #ffcf3f; }
   .setRow { padding: 6px 0; }
   #results table { display: block; max-height: 36vh; overflow-y: auto; }
   body.touch #lights { top: 56px; }
+}
+
+/* voice chat */
+.voiceRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.voiceHelp { font-size: 11px; opacity: .65; flex: 1; min-width: 180px; }
+#bMic.on, #tMic.on { background: rgba(53,255,106,.18); border-color: #35ff6a; color: #35ff6a; }
+#bMic.talk, #tMic.talk { box-shadow: 0 0 14px rgba(53,255,106,.8); }
+.voiceInd { display: inline-block; padding: 3px 10px; border-radius: 10px; background: rgba(53,168,255,.85); color: #fff; font-size: 12px; font-weight: 800; letter-spacing: 1px; }
+.voiceInd.hidden { display: none; }
+#timeBox .voiceInd { margin-top: 6px; }
+#tMic { left: 50%; transform: translateX(130%); display: none; }
+body.online #tMic { display: flex; }
+
+/* ---------------- story / free roam menus ---------------- */
+.btn.story { background: linear-gradient(90deg, #ff5a2a, #d8231b); color: #fff; }
+.btn.roam { background: linear-gradient(90deg, #35d06a, #18a558); color: #08130b; }
+#roamTimes .card { min-height: 96px; }
+
+/* ---------------- city HUD ---------------- */
+body.city #posBox, body.city #board, body.city #timeBox, body.city #lights, body.city #center, body.city #notice { display: none; }
+body.city #minimap { border-radius: 50%; background: none; top: 12px; width: clamp(120px, 17vw, 180px); height: clamp(120px, 17vw, 180px); }
+body.touch.city #minimap { width: 112px; height: 112px; top: 10px; }
+body.touch.city #cTop { top: 56px; }
+#cityHud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+#cTop { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); text-align: center; width: min(62vw, 720px); }
+#cObj { display: inline-block; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.15); padding: 7px 14px; border-radius: 12px; font-weight: 800; font-size: clamp(12px, 1.7vw, 16px); letter-spacing: 1px; }
+#cObj:empty { display: none; }
+#cTimer { margin-top: 6px; font-size: clamp(20px, 3.2vw, 32px); font-weight: 900; font-variant-numeric: tabular-nums; text-shadow: 0 2px 6px #000; }
+#cTimer.warn { color: #ff5a4a; }
+#cLeft { position: absolute; left: max(14px, env(safe-area-inset-left)); top: 12px; display: flex; flex-direction: column; gap: 6px; }
+#cWanted { font-size: 24px; letter-spacing: 2px; text-shadow: 0 2px 4px #000; min-height: 4px; }
+#cWanted .on { color: #ffcf3f; } #cWanted span:not(.on):not(.off) { color: #fff; opacity: .55; } #cWanted .off { color: rgba(255,255,255,.18); }
+.meter { display: flex; align-items: center; gap: 8px; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; text-shadow: 0 1px 3px #000; }
+.meter span { width: 62px; } .meter i { display: block; width: 110px; height: 8px; background: rgba(0,0,0,.5); border-radius: 4px; overflow: hidden; } .meter b { display: block; height: 100%; }
+#cSub { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); max-width: 80vw; background: rgba(0,0,0,.65); padding: 9px 16px; border-radius: 12px; font-size: clamp(13px, 1.8vw, 17px); text-align: center; }
+#cSub.hidden, #cPrompt.hidden { display: none; }
+#cPrompt { position: absolute; left: 50%; bottom: 31%; transform: translateX(-50%); background: rgba(255,207,63,.9); color: #111; padding: 7px 14px; border-radius: 10px; font-weight: 900; font-size: clamp(12px, 1.7vw, 15px); letter-spacing: 1px; white-space: nowrap; }
+#cBanner { position: absolute; left: 0; right: 0; top: 30%; text-align: center; opacity: 0; transition: opacity .2s; }
+#cbTitle { font-size: clamp(34px, 7vw, 72px); font-weight: 900; font-style: italic; letter-spacing: 3px; text-shadow: 0 4px 14px rgba(0,0,0,.8); }
+#cbSub { font-size: clamp(14px, 2.2vw, 20px); font-weight: 800; letter-spacing: 2px; text-shadow: 0 2px 6px #000; }
+#cCount { position: absolute; left: 0; right: 0; top: 34%; text-align: center; font-size: clamp(60px, 12vw, 120px); font-weight: 900; font-style: italic; opacity: 0; text-shadow: 0 4px 14px #000; }
+#cDialog { position: fixed; left: 50%; bottom: max(14px, 3vh); transform: translateX(-50%); width: min(760px, 94vw); display: flex; gap: 14px; align-items: flex-start;
+  background: rgba(8,10,14,.9); border: 1px solid rgba(255,255,255,.18); border-radius: 16px; padding: 14px 16px; z-index: 15; cursor: pointer; }
+#cDialog.hidden { display: none; }
+#cdFace { flex: 0 0 auto; width: 54px; height: 54px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 900; color: #111; }
+#cDialog .body { flex: 1; min-width: 0; }
+#cdWho { font-size: 12px; letter-spacing: 2px; font-weight: 800; opacity: .8; }
+#cdText { font-size: clamp(14px, 2vw, 19px); margin-top: 4px; line-height: 1.4; }
+#cdNext { font-size: 11px; letter-spacing: 2px; opacity: .6; margin-top: 8px; font-weight: 700; }
+#cSkip { align-self: center; }
+@media (max-height: 520px) {
+  #cTop { top: 6px; } #cTimer { margin-top: 2px; }
+  #cLeft { top: 8px; gap: 3px; } #cWanted { font-size: 18px; }
+  .meter i { width: 80px; } .meter span { width: 54px; }
+  #cDialog { padding: 10px 12px; } #cdFace { width: 44px; height: 44px; font-size: 22px; }
+  body.touch.city #cPrompt { bottom: 40%; } body.touch.city #cSub { bottom: 44%; }
 }

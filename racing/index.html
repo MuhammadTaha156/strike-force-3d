@@ -18,7 +18,7 @@
 <div id="hud" class="hidden">
   <div id="posBox"><div id="pos">1<small>/6</small></div><div id="lap">LAP 1/3</div><div id="modeTxt"></div></div>
   <div id="board"></div>
-  <div id="timeBox"><div id="time">0:00.00</div><div id="best">BEST --</div><div id="netTxt"></div><div id="fpsTxt"></div></div>
+  <div id="timeBox"><div id="time">0:00.00</div><div id="best">BEST --</div><div id="netTxt"></div><div id="fpsTxt"></div><div id="voiceInd" class="voiceInd hidden"></div></div>
   <canvas id="minimap" width="300" height="300"></canvas>
   <div id="speedo">
     <canvas id="gauge" width="400" height="280"></canvas>
@@ -40,15 +40,18 @@
   <div class="tb small" id="tPause" data-a="pause">II</div>
   <div class="tb small" id="tCam" data-a="cam">CAM</div>
   <div class="tb small" id="tReset" data-a="reset">RESET</div>
+  <div class="tb small" id="tMic" data-a="mic">MIC</div>
 </div>
 
 <!-- ======================= MENUS ======================= -->
 <div id="menu" class="overlay hidden">
   <div class="title">VELOCITY RUSH</div>
-  <div class="sub">3D RACING · 10 LEVELS · ONLINE 2 PLAYER</div>
+  <div class="sub">3D RACING · STORY MISSIONS · FREE ROAM CITY · ONLINE 2 PLAYER</div>
   <div class="coins"><span class="coin"></span><b class="coinTxt">0</b></div>
   <div class="mainBtns">
-    <div class="btn big" data-go="career">CAREER</div>
+    <div class="btn big" data-go="career">CAREER RACES</div>
+    <div class="btn big story" data-go="story">STORY MISSIONS</div>
+    <div class="btn big roam" data-go="roam">FREE ROAM CITY</div>
     <div class="btn big blue" data-go="online">2 PLAYER ONLINE</div>
     <div class="btn big ghost" data-go="garage">GARAGE</div>
     <div class="btn big ghost" data-go="settings">SETTINGS</div>
@@ -59,6 +62,23 @@
 <div id="career" class="overlay hidden">
   <div class="bar"><div class="btn ghost sm" data-go="menu">&larr; BACK</div><div class="h">CAREER</div><div class="coins"><span class="coin"></span><b class="coinTxt">0</b></div></div>
   <div id="levels" class="grid"></div>
+</div>
+
+<div id="story" class="overlay hidden">
+  <div class="bar"><div class="btn ghost sm" data-go="menu">&larr; BACK</div><div class="h">STORY: PORT VELOCITY</div><div class="coins"><span class="coin"></span><b class="coinTxt">0</b></div></div>
+  <div id="missions" class="grid"></div>
+  <div class="note">Missions take place in the open city. Follow the purple GPS line on the map and the yellow arrow above your car.</div>
+</div>
+
+<div id="roam" class="overlay hidden">
+  <div class="bar"><div class="btn ghost sm" data-go="menu">&larr; BACK</div><div class="h">FREE ROAM CITY</div><div class="coins"><span class="coin"></span><b class="coinTxt">0</b></div></div>
+  <div id="roamTimes" class="grid">
+    <div class="card" data-t="day" style="background:linear-gradient(135deg,#3a6ea8,#9fd0f0)"><h3>DAY</h3><p>Sunny city with busy streets.</p></div>
+    <div class="card" data-t="sunset" style="background:linear-gradient(135deg,#d9814a,#f3c86b)"><h3>SUNSET</h3><p>Golden light over the harbor.</p></div>
+    <div class="card" data-t="night" style="background:linear-gradient(135deg,#0b1030,#3b3f8a)"><h3>NIGHT</h3><p>Neon windows and street lights.</p></div>
+  </div>
+  <div class="note">Drive into the markers: TAXI and DELIVERY jobs earn coins, the PARKING challenge tests your skill, the gas station sells FUEL and Max's garage does REPAIRS.<br>
+    Crashing into cars or running red lights near the police raises your wanted level. Get out of their sight to escape, or you get BUSTED.</div>
 </div>
 
 <div id="garage" class="overlay clear hidden">
@@ -95,7 +115,7 @@
     <input id="codeIn" maxlength="6" placeholder="INVITE CODE" autocomplete="off" autocapitalize="characters" spellcheck="false">
     <div class="btn wide blue" id="bJoin">JOIN</div>
     <div id="onlineMsg" class="msg"></div>
-    <div class="note">Dono players ko internet chahiye. Room banao, code friend ko bhejo (WhatsApp etc.), friend code daal ke JOIN kare.</div>
+    <div class="note">Both players need an internet connection. Create a room and send the code to your friend (WhatsApp etc.). Your friend types the code and taps JOIN.</div>
   </div>
 </div>
 
@@ -104,6 +124,8 @@
   <div class="panel lobbyPanel">
     <div class="lbl">INVITE CODE</div>
     <div class="codeRow"><div id="codeBig">------</div><div class="btn sm" id="bCopy">COPY</div><div class="btn sm blue" id="bShare">SHARE</div></div>
+    <div class="voiceRow"><div class="btn sm ghost" id="bMic">VOICE: OFF</div><span id="voiceLobby" class="voiceInd hidden"></span>
+      <span class="voiceHelp">Talk to your friend during the race (key V or the MIC button). Earphones sound best.</span></div>
     <div id="players"></div>
     <div id="hostOpts">
       <div class="lbl">TRACK</div><div id="lobbyTracks" class="chips"></div>
@@ -138,6 +160,33 @@
   </div>
 </div>
 
+<!-- ======================= CITY ======================= -->
+<div id="cityHud" class="hidden">
+  <div id="cTop"><div id="cObj"></div><div id="cTimer"></div></div>
+  <div id="cLeft"><div class="coins"><span class="coin"></span><b class="coinTxt">0</b></div><div id="cWanted"></div><div id="cMeters"></div></div>
+  <div id="cSub" class="hidden"></div>
+  <div id="cPrompt" class="hidden"></div>
+  <div id="cBanner"><div id="cbTitle"></div><div id="cbSub"></div></div>
+  <div id="cCount"></div>
+</div>
+<div id="cDialog" class="hidden">
+  <div id="cdFace">M</div>
+  <div class="body"><div id="cdWho"></div><div id="cdText"></div><div id="cdNext"></div></div>
+  <div id="cSkip" class="btn sm ghost">SKIP</div>
+</div>
+<div id="cityRes" class="overlay hidden center">
+  <div class="sub" id="crKind"></div>
+  <div class="title" id="crTitle">MISSION PASSED</div>
+  <div id="crMsg" class="msg"></div>
+  <div id="crCoins" class="coins"></div>
+  <div class="mainBtns row">
+    <div class="btn" id="crNext">NEXT MISSION</div>
+    <div class="btn" id="crRetry">RETRY</div>
+    <div class="btn ghost" id="crRoam">FREE ROAM</div>
+    <div class="btn ghost" id="crMenu">MENU</div>
+  </div>
+</div>
+
 <div id="loading">
   <div class="title">VELOCITY RUSH</div>
   <div id="loadBar"><div id="loadFill"></div></div>
@@ -145,7 +194,7 @@
 </div>
 
 <div id="toast"></div>
-<div id="rotate"><div class="ph">&#128241;</div><div style="font-size:20px;font-weight:800">ROTATE YOUR PHONE</div><div style="opacity:.7">Landscape mode me khelein</div></div>
+<div id="rotate"><div class="ph">&#128241;</div><div style="font-size:20px;font-weight:800">ROTATE YOUR PHONE</div><div style="opacity:.7">Play in landscape mode</div></div>
 
 <script>
   // opened straight from the disk (file://) the browser blocks the game modules

@@ -66,14 +66,14 @@ export class FX {
     this.smoke = new Particles(low ? 90 : 220, TX.smoke(), false);
     this.sparks = new Particles(low ? 80 : 200, TX.spark(), true);
     this.flames = new Particles(64, TX.flame(), true);
-    this.lights = new Particles(64, TX.lamp(), true);   // per-frame light glares (head/brake lights at night)
+    this.lights = new Particles(200, TX.lamp(), true);   // per-frame light glares (head/brake lights at night, police beacons)
     this.group.add(this.smoke.points, this.sparks.points, this.flames.points, this.lights.points);
     // headlight pools on the road (night)
     this.pools = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ map: TX.headPool(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -6 }), 12);
     this.pools.count = 0; this.pools.frustumCulled = false; this.group.add(this.pools);
     this.weather = null; this.Q = Q;
-    this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._v = new THREE.Vector3(); this._s = new THREE.Vector3();
+    this._m = new THREE.Matrix4(); this._q = new THREE.Quaternion(); this._v = new THREE.Vector3(); this._s = new THREE.Vector3(); this._e = new THREE.Euler();
   }
   setWeather(kind) {
     if (this.weatherObj) { this.group.remove(this.weatherObj); this.weatherObj.geometry.dispose(); this.weatherObj = null; }
@@ -145,6 +145,17 @@ export class FX {
         const p = fleet.localToWorld(c, side, 0.42, 2.38, this._v), k = 0.7 + Math.random() * 0.6;
         this.flames.spawn(p.x, p.y, p.z, 0, 0, 0, 0.5 * k, 1e-3, 1);
       }
+      if (c.beacon) {           // police light bar: red / blue flashing
+        const on = (opts.time * 5) % 2 < 1;
+        for (const side of [-1, 1]) {
+          const b = fleet.localToWorld(c, side * 0.4, 1.3, 0.3, this._v), red = side < 0;
+          this.lights.spawn(b.x, b.y, b.z, 0, 0, 0, 1.5, 1e-3, red === on ? 1 : 0.2, 0, 0, red ? 1 : 0.15, red ? 0.08 : 0.35, red ? 0.06 : 1);
+        }
+      }
+      if (c.smoking && Math.random() < dt * 7) {   // damaged engine
+        const f = fleet.localToWorld(c, (Math.random() - 0.5) * 0.8, 1.0, -1.4, this._v);
+        this.smoke.spawn(f.x, f.y, f.z, c.vel.x * 0.4, 1.2 + Math.random(), c.vel.y * 0.4, 1.0, 1.5, 0.5, 2.2, 0, 0.25, 0.25, 0.27);
+      }
       if (opts.night) {
         // lamps only glare towards the side they face
         const dx = camera.position.x - (c.rx ?? c.pos.x), dz = camera.position.z - (c.rz ?? c.pos.y), dl = Math.hypot(dx, dz) || 1;
@@ -158,7 +169,7 @@ export class FX {
         }
         if (pools < 12) {
           const p = fleet.localToWorld(c, 0, 0.04, -11, this._v);
-          this._m.compose(p, this._q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), h), this._s.set(8, 1, 18));
+          this._m.compose(p, this._q.setFromEuler(this._e.set(c.pitch || 0, h, 0, 'YXZ')), this._s.set(8, 1, 18));   // tilted with the car on hills
           this.pools.setMatrixAt(pools++, this._m);
         }
       }

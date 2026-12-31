@@ -11,7 +11,7 @@ export class Input {
       if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
       this.keys[e.code] = true;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
-      const map = { KeyC: 'cam', KeyR: 'reset', Escape: 'pause', KeyP: 'pause' };
+      const map = { KeyC: 'cam', KeyR: 'reset', Escape: 'pause', KeyP: 'pause', KeyV: 'mic' };
       if (map[e.code] && !e.repeat) this.onAction(map[e.code]);
     });
     addEventListener('keyup', e => { this.keys[e.code] = false; });

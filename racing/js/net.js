@@ -1,6 +1,8 @@
 // Online 2-player rooms with invite codes.
 // Signalling + relay: a tiny MQTT 3.1.1 client over secure WebSockets to free public brokers (no account needed).
 // When possible the game upgrades to a direct WebRTC data channel (lower lag); the relay stays as fallback.
+// Public brokers let anyone subscribe to every topic, so after the handshake all relay messages (race data and
+// voice) are encrypted with AES-GCM. The key comes from an ECDH exchange, so a listener cannot compute it.
 
 const BROKERS = [
   'wss://broker.emqx.io:8084/mqtt',
@@ -8,10 +10,14 @@ const BROKERS = [
   'wss://mqtt.eclipseprojects.io/mqtt',
   'wss://test.mosquitto.org:8081/mqtt',
 ];
-const PREFIX = 'velocityrush/v2/';
+const PREFIX = 'velocityrush/v3/';
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, { urls: 'stun:stun.cloudflare.com:3478' }];
 const te = new TextEncoder(), td = new TextDecoder();
+const subtle = globalThis.crypto && globalThis.crypto.subtle;
+const PLAIN = new Set(['hello', 'welcome', 'full']);          // handshake messages, the only ones sent unencrypted
+const b64e = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const b64d = s => { const t = atob(s), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
 
 function brokerList() {
   const q = new URLSearchParams(location.search).get('mqtt');   // local test broker only
@@ -89,13 +95,38 @@ export class Room {
   now() { return performance.now() + this.offset; }      // shared clock (host time)
   topicOut() { return PREFIX + this.code + (this.role === 'host' ? '/h' : '/g'); }
   topicIn() { return PREFIX + this.code + (this.role === 'host' ? '/g' : '/h'); }
-  pub(client, k, d) { if (client && client.open) client.publish(this.topicOut(), JSON.stringify({ k, f: this.id, d })); }
+  // ---- keys: an ECDH key pair per session; the shared AES key is derived when the peer's public key arrives
+  async makeKeys() {
+    if (!subtle) return;
+    try {
+      this.kp = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
+      this.pk = b64e(new Uint8Array(await subtle.exportKey('raw', this.kp.publicKey)));
+    } catch (e) { this.kp = null; this.pk = null; }
+  }
+  setPeerKey(pk) {
+    this.enc = !!(this.kp && typeof pk === 'string' && pk.length < 200);
+    if (!this.enc) { this.keyP = null; return; }
+    if (pk === this.peerPk && this.keyP) return;
+    this.peerPk = pk;
+    this.keyP = subtle.importKey('raw', b64d(pk), { name: 'ECDH', namedCurve: 'P-256' }, false, [])
+      .then(pub => subtle.deriveKey({ name: 'ECDH', public: pub }, this.kp.privateKey, { name: 'AES-GCM', length: 128 }, false, ['encrypt', 'decrypt']))
+      .catch(() => null);
+  }
+  async pub(client, k, d) {
+    if (!client || !client.open) return;
+    if (PLAIN.has(k) || !this.enc) { client.publish(this.topicOut(), JSON.stringify({ k, f: this.id, d })); return; }
+    const key = await this.keyP; if (!key) return;
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv }, key, te.encode(JSON.stringify({ k, d }))));
+    if (client.open) client.publish(this.topicOut(), JSON.stringify({ k: 'x', f: this.id, i: b64e(iv), c: b64e(ct) }));
+  }
   send(k, d) { this.pub(this.link, k, d); }
-  // frequent state: direct channel when available (plus an occasional relay copy as a safety net)
-  sendFast(k, d) {
-    const msg = JSON.stringify({ k, f: this.id, d });
-    if (this.dcOpen) { try { this.dc.send(msg); } catch (_) {} if (++this.fastN % 8 === 0) this.link && this.link.open && this.link.publish(this.topicOut(), msg); }
-    else if (this.link && this.link.open) this.link.publish(this.topicOut(), msg);
+  // frequent data: direct channel when available (plus an occasional relay copy as a safety net)
+  sendFast(k, d, copy = true) {
+    if (this.dcOpen) {
+      try { this.dc.send(JSON.stringify({ k, f: this.id, d })); } catch (_) {}
+      if (copy && ++this.fastN % 8 === 0) this.pub(this.link, k, d);
+    } else this.pub(this.link, k, d);
   }
 
   // One MQTT connection per broker. Connections that drop later (e.g. the phone was in the background while
@@ -130,7 +161,7 @@ export class Room {
       if (firstResult) firstResult(true);
       if (this.role === 'guest' && (!this.peerId || slot === this.linkSlot)) {
         if (this.peerId) this.link = c;            // back on the broker the host knows: announce again
-        this.pub(c, 'hello', { name: this.name, color: this.color, v: 2 });
+        this.pub(c, 'hello', { name: this.name, color: this.color, v: 3, pk: this.pk });
       }
     }).catch(() => { if (firstResult) firstResult(false); else this.redial(slot); });
   }
@@ -144,6 +175,7 @@ export class Room {
 
   static async create(name, color) {
     const r = new Room('host', makeCode(), name, color);
+    await r.makeKeys();
     await r.connectAll();
     if (r.closed) throw new Error('closed');
     r.timers();
@@ -153,9 +185,9 @@ export class Room {
     code = normCode(code);
     if (code.length !== 6) return Promise.reject(new Error('BAD_CODE'));
     const r = new Room('guest', code, name, color);
-    return new Promise((resolve, reject) => {
+    return r.makeKeys().then(() => new Promise((resolve, reject) => {
       let done = false;
-      const hello = () => { if (!r.peerId) for (const c of r.clients) r.pub(c, 'hello', { name: r.name, color: r.color, v: 2 }); };
+      const hello = () => { if (!r.peerId) for (const c of r.clients) r.pub(c, 'hello', { name: r.name, color: r.color, v: 3, pk: r.pk }); };
       const helloT = setInterval(hello, 1500);
       const finish = err => {
         if (done) return; done = true; clearTimeout(timer); clearInterval(helloT); r.onWelcome = null;
@@ -164,7 +196,7 @@ export class Room {
       const timer = setTimeout(() => finish(new Error('NOT_FOUND')), 15000);
       r.onWelcome = finish;
       r.connectAll().catch(finish);
-    });
+    }));
   }
   onClient(c, text) {
     if (this.role === 'guest' && !this.peerId) {   // still waiting for the host's welcome
@@ -175,6 +207,7 @@ export class Room {
       if (m.k !== 'welcome' || !this.onWelcome) return;
       this.link = c; this.linkSlot = this.slots.find(sl => sl.client === c);
       this.peerId = m.f; this.peer = { name: cleanName(m.d.name), color: cleanColor(m.d.color) };
+      this.setPeerKey(m.d.pk);
       for (const sl of this.slots) if (sl !== this.linkSlot) { sl.dead = true; clearTimeout(sl.t); if (sl.client) sl.client.close(); sl.client = null; }
       this.clients = [c];
       this.lastSeen = performance.now(); this.timers(); this.pingBurst();
@@ -186,24 +219,38 @@ export class Room {
     this.onRaw(c, text);
   }
 
+  // client: the MQTT connection the text came from, or null for the (DTLS-encrypted) WebRTC data channel
   onRaw(client, text) {
     if (typeof text !== 'string' || text.length > 60000) return;
     let m; try { m = JSON.parse(text); } catch (_) { return; }
     if (!m || typeof m.k !== 'string' || typeof m.f !== 'string' || m.f.length > 24 || m.f === this.id) return;
     if (this.role === 'host' && m.k === 'hello') {
       if (this.peerId && this.peerId !== m.f) { this.pub(client, 'full', { to: m.f }); return; }
+      if (this.peerId && this.peerPk && m.d?.pk !== this.peerPk) return;       // same id with another key: not our guest
       const fresh = !this.peerId;
-      if (fresh) { this.peerId = m.f; this.peer = { name: cleanName(m.d?.name), color: cleanColor(m.d?.color) }; }
+      if (fresh) { this.peerId = m.f; this.peer = { name: cleanName(m.d?.name), color: cleanColor(m.d?.color) }; this.setPeerKey(m.d?.pk); }
       this.link = client; this.lastSeen = performance.now();
-      this.pub(client, 'welcome', { to: m.f, name: this.name, color: this.color, room: this.roomState || null });
+      this.pub(client, 'welcome', { to: m.f, name: this.name, color: this.color, room: this.roomState || null, pk: this.pk });
       if (fresh) { this.emit('peer', this.peer); setTimeout(() => this.startRTC(), 600); }
       return;
     }
     if (!this.peerId || m.f !== this.peerId) return;
+    if (m.k === 'x') {                    // encrypted relay message
+      if (!this.keyP || typeof m.i !== 'string' || typeof m.c !== 'string') return;
+      this.keyP.then(key => key && subtle.decrypt({ name: 'AES-GCM', iv: b64d(m.i) }, key, b64d(m.c))).then(buf => {
+        if (!buf) return;
+        const inner = JSON.parse(td.decode(buf));
+        if (inner && typeof inner.k === 'string' && !PLAIN.has(inner.k)) this.onMsg(client, inner.k, inner.d);
+      }).catch(() => {});
+      return;
+    }
+    if (client && this.enc) return;       // over the relay only encrypted messages are accepted
+    this.onMsg(client, m.k, m.d);
+  }
+  onMsg(client, k, d) {
     if (client && this.role === 'host') this.link = client;    // follow the broker the guest actually uses
     this.lastSeen = performance.now();
-    const d = m.d;
-    switch (m.k) {
+    switch (k) {
       case 'ping': this.sendFast('pong', { t: +d?.t || 0, h: this.now() }); break;
       case 'pong': {
         const now = performance.now(), rtt = now - (+d?.t || now);
@@ -217,7 +264,7 @@ export class Room {
       case 'ice': this.onIce(d); break;
       case 'bye': this.peerGone(); break;
       case 'hb': break;
-      default: this.emit('msg', m.k, d);
+      default: this.emit('msg', k, d);
     }
   }
   timers() {
